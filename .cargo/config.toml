@@ -1,0 +1,5 @@
+# x86-64-v3 (AVX2, 2013 on): without SSE4.1, floor and ceil are calls to
+# libm. They are exact (and nothing is fused into FMAs unasked),
+# so the world stays the same.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]

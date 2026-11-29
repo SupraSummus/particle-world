@@ -221,7 +221,7 @@ pub fn touching(gap: f64) -> bool {
 /**
  * How far long bonds reach. A correction crosses a bond an iteration, so
  * a thing of neighbours' bonds alone is soft; some bonds farther off keep
- * it stiff (docs/particles.md), and across a slab two thick, keep it from
+ * it stiff (README.md), and across a slab two thick, keep it from
  * bending.
  */
 pub const LONG: f64 = 0.75;

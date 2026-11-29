@@ -13,5 +13,12 @@ egui-winit = { version = "0.37", default-features = false, features = ["wayland"
 pollster = "1"
 wgpu = "30"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "x11"] }
-# Its PNG encoder, for shots.
-worldgen = { path = "../worldgen" }
+
+# Debug builds keep files and lines, for panics and profiles, but no variables.
+[profile.dev]
+debug = "line-tables-only"
+
+# The tests settle whole trees and houses, several times faster optimised.
+# Debug assertions stay on.
+[profile.test]
+opt-level = 2

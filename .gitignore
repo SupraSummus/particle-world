@@ -1,0 +1,3 @@
+target
+# Agents' git worktrees
+.claude/worktrees

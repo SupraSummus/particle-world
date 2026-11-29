@@ -1,6 +1,6 @@
-//! A walk in a world of particles (docs/particles.md): the valley or the
+//! A walk in a world of particles (README.md): the valley or the
 //! forest, split around the eye, drawn as boxes; trees and houses to
-//! chop and push over. In a window like native's (window.rs, its panel
+//! chop and push over. In a window like parallax-world's (window.rs, its panel
 //! lists the keys), or headless (`--shot`): a picture after `--seconds`,
 //! a tree felled before if `--fell`.
 
@@ -9,6 +9,7 @@ use std::time::Instant;
 use clap::Parser;
 use particles::{FINEST, World, fixed, forest, metres, moved, valley};
 
+mod png;
 mod render;
 mod window;
 use render::{Eye, Renderer};
@@ -286,7 +287,7 @@ fn headless(args: &Args, path: &str) {
         let mapped = buffer.slice(..).get_mapped_range().expect("mapped").to_vec();
         let rgba: Vec<u8> = mapped.chunks(row as usize).flat_map(|r| &r[..(pixels[0] * 4) as usize]).copied().collect();
         let name = if shots == 1 { path.to_string() } else { path.replace(".png", &format!("-{shot}.png")) };
-        std::fs::write(&name, worldgen::png::encode(pixels[0] as usize, pixels[1] as usize, 4, &rgba)).expect("the shot");
+        std::fs::write(&name, png::encode(pixels[0] as usize, pixels[1] as usize, 4, &rgba)).expect("the shot");
         eprintln!("{name}: {} particles drawn, {} awake, at {:.2} s", renderer.drawn, game.world.awake.len() - 1, frame as f32 * DT);
     }
 }

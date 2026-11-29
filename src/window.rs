@@ -1,4 +1,4 @@
-//! The window, like native's (native/src/window.rs) but simpler: egui on winit
+//! The window, like parallax-world's (native/src/window.rs) but simpler: egui on winit
 //! and wgpu, a panel on the left and what the eye sees beside it, drawn
 //! first and egui over it. The world goes on a step every frame.
 
@@ -14,9 +14,9 @@ use winit::window::{Window, WindowId};
 use crate::Game;
 use crate::render::Renderer;
 
-/** Degrees the view turns a point dragged, as native's. */
+/** Degrees the view turns a point dragged, as parallax-world's. */
 const DRAG: f32 = 0.2;
-/** Degrees a second the arrows turn it, as native's. */
+/** Degrees a second the arrows turn it, as parallax-world's. */
 const TURN: f32 = 90.0;
 
 /** Shows `game` in a window until it is closed. */

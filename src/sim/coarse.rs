@@ -11,7 +11,7 @@
 //! What is settled is a substep's: the particles as near where they would
 //! go as their constraints let them, each constraint as stiff as the
 //! particles' own iterations take it to be, lest the two fight
-//! (docs/particles.md).
+//! (README.md).
 
 use super::{Edge, sub};
 use crate::NONE;

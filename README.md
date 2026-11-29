@@ -1,21 +1,22 @@
 # Particles, an experiment
 
-The crate `particles/`, quick and dirty:
+Quick and dirty:
 a world of particles alone, no voxels,
 to walk in, see drawn, fell trees in,
 and to learn how a world generator is written for it.
-It stands apart from the rest; only worldgen's PNG encoder is shared,
-and worldgen's generators are not to be ported to it:
-it is to have a contract of its own (below).
+It began in [parallax-world](https://github.com/SupraSummus/parallax-world),
+a world of voxels, and stands apart from it:
+its generators are not to be ported here;
+this world is to have a contract of its own (below).
 
 ```bash
-cargo run --release -p particles
-cargo run --release -p particles -- --world forest --shot out.png --fell --seconds 6 --shots 4
+cargo run --release
+cargo run --release -- --world forest --shot out.png --fell --seconds 6 --shots 4
 ```
 
-Its options are in `particles/src/main.rs`.
-The window is like native's, and its panel lists the keys
-(`particles/src/window.rs`).
+Its options are in `src/main.rs`.
+The window is like parallax-world's, and its panel lists the keys
+(`src/window.rs`).
 
 ## The model
 
@@ -28,7 +29,7 @@ How a coarse particle shows more than one colour is left open.
 One interaction: bonds, which keep their length and break stretched too far,
 and contacts, which keep particles apart.
 One solver, XPBD, in substeps of one iteration each
-(`particles/src/sim.rs`).
+(`src/sim.rs`).
 
 **Places are fixed point**, 2^24 units a metre in `i64`:
 as exact everywhere in the world.
@@ -36,7 +37,7 @@ The solver sees only differences between places,
 taken in fixed point and then made floats, small.
 
 **A particle is a box** along the world's axes,
-as large as its piece says (`sides` in `particles/src/generator.rs`).
+as large as its piece says (`sides` in `src/generator.rs`).
 It meets others, is struck by rays, is drawn and casts shadow as it is:
 what one sees of it is what there is,
 as light is to be a mechanic, not a picture (below).
@@ -86,7 +87,7 @@ so leaves settle and trunks hardly feel it.
 **What is far moves as soon as what is near.**
 Each substep, before particles settle their own,
 groups of them are moved together, coarse to fine:
-a multigrid (`particles/src/sim/coarse.rs`).
+a multigrid (`src/sim/coarse.rs`).
 Its levels are not the tree of detail, which is how matter was generated:
 they are groups of awake matter, by the cells of the grids that find it
 and by what is bonded within each, made anew each step,
@@ -109,7 +110,7 @@ over bonds too, it was as weak as they are many, and a fallen post slid on.
 Only what is struck wakes:
 a chop, a push, or moving matter,
 and with what is struck, all of one piece of matter with it
-(`wake` in `particles/src/lib.rs`).
+(`wake` in `src/lib.rs`).
 The engine knows no bodies; what moves together is what holds together.
 Two pieces near each other hold if either one's says so,
 their boxes touching or near, and are then bonded;
@@ -127,7 +128,7 @@ nearness only says which to ask, the generator whether,
 and their materials how much.
 A bond is a rod as long as the two are apart,
 as wide as the narrower box across it, half of each material,
-as strong as the weaker (`bond` in `particles/src/lib.rs`):
+as strong as the weaker (`bond` in `src/lib.rs`):
 so matter is as stiff and as strong coarse as fine,
 and a generator says nothing of stiffness.
 Physics is on the particles as points, bonded:
@@ -144,7 +145,7 @@ so half a tree woke.
 ## The tree of matter
 
 No chunks, and no octree of matter:
-the world is one tree of pieces (`particles/src/lod.rs`),
+the world is one tree of pieces (`src/lod.rs`),
 its root one particle as heavy as the world.
 The particles are a cut through it:
 a piece nearer than 32 times its size is split into its parts,
@@ -165,14 +166,14 @@ The world's memory is what changed.
 A generator is a piece, the root:
 what it is (mass, volume, centre of mass, material, which thing),
 where it is, whether it splits and into what,
-and what it holds to woken (`particles/src/generator.rs`).
+and what it holds to woken (`src/generator.rs`).
 A piece is made from its parent alone,
 so it is the same whichever way it was reached: there are no seams.
 
 **What a piece says it weighs is an estimate.**
 Splitting a node weighs its parts:
 their masses and volumes as they are to each other,
-adding up to its own (`weighed` in `particles/src/lod.rs`).
+adding up to its own (`weighed` in `src/lod.rs`).
 So nothing a generator misses is lost or made,
 and a generator need only estimate well:
 the ground's columns are as high as the land would like them,
@@ -180,7 +181,7 @@ not exactly their children's mean,
 and a tree's leaves are counted as about so many.
 
 Generators are written of a few kinds of piece
-(`particles/src/ground.rs`, `particles/src/thing.rs`):
+(`src/ground.rs`, `src/thing.rs`):
 
 - **Layers**, columns of a quadtree from a land,
   a plan saying how high the ground would be anywhere,
@@ -196,12 +197,12 @@ Generators are written of a few kinds of piece
   then boxes of their sites halved till a site each.
 - **Squares that hold things**, as heavy as what stands in them.
 
-The forest world (`particles/src/forest.rs`) is rolling ground,
+The forest world (`src/forest.rs`) is rolling ground,
 and trees on it.
 
 ### The valley
 
-The valley (`particles/src/valley.rs`), as rich as worldgen's
+The valley (`src/valley.rs`), as rich as parallax-world's
 and written anew, not ported, to learn what a generator needs:
 a river winding down it into a lake, between mountain ranges,
 rock and snow on their tops;
@@ -209,7 +210,7 @@ a road along it, over the river by a stone bridge;
 towns along the road, houses facing it, a church in one;
 fields round them, haystacks in some;
 woods wherever nothing else is, boulders on the slopes
-(`particles/src/buildings.rs`).
+(`src/buildings.rs`).
 It is a plan of functions of position,
 and its ground, its water and what stands in it
 are each told down the quadtree on their own, reading the plan:
@@ -238,11 +239,11 @@ What writing it asked of the framework:
 
 ### The contract
 
-worldgen's contract holds a coarse cell to look, on average,
+parallax-world's contract holds a coarse cell to look, on average,
 as what is in it does, along six directions,
 checked by statistics over surveyed regions.
 Particles can be held to equalities instead
-(`particles/src/tests.rs`):
+(`src/tests.rs`):
 
 1. **A node is a function of its address** and the seed,
    whichever way it was reached.
@@ -283,21 +284,21 @@ wherever play needs it, not only in view, coarse far off as all else is;
 kept (what the sun gives is what is taken in and what escapes),
 and what is taken in may warm or grow.
 Relaxed locally, each particle with its neighbours,
-again only around what changed (as `light/src/relax.rs` does).
+again only around what changed (as parallax-world's `light/src/relax.rs` does).
 Drawing then shows a particle's colour by its light.
 
 Stiffness and light fail alike when relaxed locally:
 a correction crosses one bond an iteration,
 so a trunk was rubber and light would be slow and blurred.
 The cure for both is a multigrid,
-coarse levels carrying what goes far (as `statics/src/gather.rs`
-measures a level from the one below, and `mechanics/src/solve.rs` cycles).
+coarse levels carrying what goes far (as parallax-world's `statics/src/gather.rs`
+measures a level from the one below, and its `mechanics/src/solve.rs` cycles).
 Stiffness has one (above).
 
 ## Drawing
 
 Each particle its box, the three faces towards the eye, each shaded flat
-(`particles/src/render.wgsl`).
+(`src/render.wgsl`).
 
 ## What was found
 
@@ -347,3 +348,32 @@ Each particle its box, the three faces towards the eye, each shaded flat
   and from the ground the next tree's: a forest at a time.
   A deep block of ground woken whole, tens of metres,
   made every contact look that far.
+
+## To do
+
+- **Long bonds stand in for groups still.**
+  Without them a house and the bridge fall apart:
+  a lattice turned in the world holds across its diagonals
+  only where boxes along the world's axes touch, and many do not.
+  Once turned lattices hold together without them,
+  long bonds can go,
+  and with them the chop's breaking of bonds through what it takes.
+- **Groups are made anew each step** (`src/sim/coarse.rs`),
+  though while matter settles they hardly change;
+  kept while no bond breaks and nothing moves far, a step would cost less.
+- **The world goes 1/60 s a frame** (`DT` in `src/main.rs`),
+  however long the frame took: on a slow GPU all of it slows down.
+
+## Working on it
+
+Before and after changing code:
+
+```bash
+cargo clippy --all-targets -- -D warnings && cargo fmt --check
+cargo test --release
+```
+
+CI runs the same (`.github/workflows/ci.yml`).
+For changes to drawing, look at the result,
+in the window or headless (`--shot`, with Mesa's software Vulkan without a GPU).
+Agents' rules are in [AGENTS.md](AGENTS.md).

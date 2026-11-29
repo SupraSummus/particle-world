@@ -1,4 +1,4 @@
-//! Particles, an experiment (docs/particles.md): a world of particles
+//! Particles, an experiment (README.md): a world of particles
 //! alone, no voxels. Each particle a portion of matter, its place in
 //! fixed point; bonds between them, that break; one solver (XPBD).
 //! The world is one tree of matter: its root one particle as heavy as the
