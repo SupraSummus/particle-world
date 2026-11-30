@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::generator::{Matter, Piece};
+use crate::generator::{Matter, Piece, even, together};
 use crate::ground::{self, Land, Layer};
 use crate::noise::{hash, mix, unit, value};
 use crate::thing::{Frame, Many, Region, Scatter, Shape, Thing, density, long, touching};
@@ -79,7 +79,7 @@ impl Shape for Tree {
         (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= self.crown_radius * self.crown_radius && leafy).then_some(Material::Leaves)
     }
 
-    /** Its trunk as its lattice holds it, a slice of sites times its layers; its crown about. */
+    /** Its trunk as its lattice holds it, a slice of sites times its layers, a pole as wide; its crown about, a ball. */
     fn matter(&self) -> Matter {
         let n = (self.trunk / FINEST).ceil() as i64;
         let slice = (-n..n).flat_map(|i| (-n..n).map(move |k| (i, k)));
@@ -91,7 +91,12 @@ impl Shape for Tree {
         let trunk = [self.base[0], self.base[1] + (self.height - self.roots) / 2.0, self.base[2]];
         let centre = [0, 1, 2].map(|i| (trunk[i] * mw + self.crown[i] * ml) / (mw + ml));
         let material = if leaves > 0.0 { Material::Leaves } else { Material::Wood };
-        Matter { mass: mw + ml, volume: wood + leaves, centre, material, thing: self.id }
+        let wide = (disc as f64).sqrt() * FINEST;
+        let pole = even(mw, [wide, layers * FINEST, wide]);
+        // A ball's inertia is that of a cube √(12/5) times as wide as its radius.
+        let ball = even(ml, [2.4f64.sqrt() * self.crown_radius; 3]);
+        let inertia = together([(mw, trunk, pole), (ml, self.crown, ball)].into_iter(), centre);
+        Matter { mass: mw + ml, volume: wood + leaves, centre, inertia, material, thing: self.id }
     }
 
     /** Wood holds to some wood of its trunk farther off too. */

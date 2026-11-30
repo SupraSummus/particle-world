@@ -3,7 +3,8 @@
 //! (generator.rs): nearer than DETAIL times its size it is split into the
 //! pieces it says, each a node with a particle; far enough, merged back.
 //! Its parts are weighed so their masses and volumes add up to its own:
-//! what generators estimate is kept exactly.
+//! what generators estimate is kept exactly. Matter in motion is split
+//! and merged as it goes, and goes on as it went.
 //!
 //! A node's particle is its frame: its parts are born in it, where the
 //! generator says, as it lies; and a node whose parts lie together, as one
@@ -15,9 +16,9 @@
 
 use std::sync::Arc;
 
-use crate::generator::{Matter, Piece};
+use crate::generator::{Matter, Piece, together};
 use crate::noise::mix;
-use crate::turn::{Quat, UNTURNED, length, matrix};
+use crate::turn::{Quat, UNTURNED, about, add, apply, cross, inverted, length, matrix, sub};
 use crate::{FINEST, NONE, Node, Particle, Pos, UNIT, World, class, delta, fixed, placed};
 
 /** How near a piece may be, in sizes of it, before it is split. */
@@ -80,22 +81,30 @@ impl World {
     /**
      * Splits node `n` into its parts, each where the generator says, in
      * the frame its particle lies in. What it was bonded with, its parts
-     * that touch that are: the nearest, if none.
+     * that touch that are: the nearest, if none. Moving, its parts go on
+     * as it went, bonded as they hold, turning about their centre of mass:
+     * with its momentum and its angular momentum, and its energy too
+     * where their inertias add up to its own.
      */
     pub(crate) fn split(&mut self, n: u32) {
         let centre = self.nodes[n as usize].matter.centre;
         // A node with no particle has no matter, or it was taken away: its parts are where it would be.
-        let (mut pos, mut turn, mut held) = (fixed(centre), UNTURNED, Vec::new());
+        let (mut pos, mut turn, mut held, mut went) = (fixed(centre), UNTURNED, Vec::new(), None);
         if let Some(p) = self.nodes[n as usize].particle {
-            (pos, turn, held) = (self.particle(p).pos, self.particle(p).turn, self.bonded(p));
+            let particle = self.particle(p);
+            (pos, turn, held) = (particle.pos, particle.turn, self.bonded(p));
+            // How fast it goes, and its angular momentum.
+            went = particle.awake.then(|| (particle.vel, apply(&about(&matrix(turn), &self.inertia(p)), particle.spin)));
             self.remove(p);
         }
         let (parts, path) = (self.nodes[n as usize].piece.split(), self.nodes[n as usize].path);
         let mut children = Vec::with_capacity(parts.len());
+        let mut matters = Vec::with_capacity(parts.len());
         for (i, (part, matter)) in weighed(&self.nodes[n as usize].matter, parts).into_iter().enumerate() {
             let child = self.node(part, matter, n, mix(path ^ (i as u64 + 1)));
             self.birth(child, placed(pos, turn, [0, 1, 2].map(|k| matter.centre[k] - centre[k])), turn);
             children.push(child);
+            matters.push(matter);
         }
         let born: Vec<u32> = children.iter().filter_map(|&c| self.nodes[c as usize].particle).collect();
         self.nodes[n as usize].children = Some(children);
@@ -107,6 +116,18 @@ impl World {
                 self.bond(p, q);
             }
         }
+        let Some((vel, turning)) = went else { return };
+        // Its parts' centre of mass, and their inertia about it: its own, where the generator's add up.
+        let whole = self.nodes[n as usize].matter;
+        let middle = [0, 1, 2].map(|k| matters.iter().map(|m| m.mass * m.centre[k]).sum::<f64>() / whole.mass);
+        let inertia = together(matters.iter().map(|m| (m.mass, m.centre, m.inertia)), middle).map(|row| row.map(|i| i as f32));
+        let spin = apply(&inverted(&about(&matrix(turn), &inertia)), turning);
+        let middle = placed(pos, turn, [0, 1, 2].map(|k| middle[k] - centre[k]));
+        for p in born {
+            self.rouse(p);
+            let particle = self.particle_mut(p);
+            (particle.vel, particle.spin) = (add(vel, cross(spin, delta(particle.pos, middle)), 1.0), spin);
+        }
     }
 
     /**
@@ -114,7 +135,9 @@ impl World {
      * all as its first part's frame has them (World::together). It lies
      * where that frame has it: split again, its first part is where it
      * was, to the bit, and so is all of matter that never moved. What its
-     * parts were bonded with, it is. Whether it merged.
+     * parts were bonded with, it is. Moving, it goes on with their
+     * momentum, and their angular momentum about their centre of mass.
+     * Whether it merged.
      */
     fn merge(&mut self, n: u32) -> bool {
         let children = self.nodes[n as usize].children.clone().expect("children");
@@ -126,6 +149,25 @@ impl World {
         let lies = parts.first().map(|&p| {
             let (first, born) = (self.particle(p), self.nodes[self.particle(p).node as usize].matter.centre);
             (placed(first.pos, first.turn, [0, 1, 2].map(|k| centre[k] - born[k])), first.turn)
+        });
+        let went = parts.first().filter(|&&p| self.particle(p).awake).map(|&first| {
+            // From the first of them: how heavy all are, where their centre of mass is, and how fast it goes.
+            let (mut mass, mut middle, mut vel) = (0.0, [0.0; 3], [0.0; 3]);
+            for &p in &parts {
+                let particle = self.particle(p);
+                mass += particle.mass;
+                middle = add(middle, delta(particle.pos, self.particle(first).pos), particle.mass);
+                vel = add(vel, particle.vel, particle.mass);
+            }
+            let (middle, vel) = (middle.map(|m| m / mass), vel.map(|v| v / mass));
+            let mut turning = [0.0; 3];
+            for &p in &parts {
+                let particle = self.particle(p);
+                let own = apply(&about(&matrix(particle.turn), &self.inertia(p)), particle.spin);
+                let arm = sub(delta(particle.pos, self.particle(first).pos), middle);
+                turning = add(add(turning, own, 1.0), cross(arm, sub(particle.vel, vel)), particle.mass);
+            }
+            (vel, turning)
         });
         let mut held: Vec<u32> = parts.iter().flat_map(|&p| self.bonded(p)).filter(|q| !parts.contains(q)).collect();
         held.sort_unstable();
@@ -142,6 +184,12 @@ impl World {
         if let Some(p) = self.nodes[n as usize].particle {
             for q in held {
                 self.bond(p, q);
+            }
+            if let Some((vel, turning)) = went {
+                self.rouse(p);
+                let easy = inverted(&about(&matrix(turn), &self.inertia(p)));
+                let particle = self.particle_mut(p);
+                (particle.vel, particle.spin) = (vel, apply(&easy, turning));
             }
         }
         true
@@ -164,21 +212,20 @@ impl World {
         bounds.distance([0, 1, 2].map(|i| born[i] + (0..3).map(|k| f64::from(m[k][i]) * from[k]).sum::<f64>()))
     }
 
-    /** Whether node `n`, not split, is to be: near enough, and at rest. What was taken away is not split anew. */
+    /** Whether node `n`, not split, is to be: near enough. What was taken away is not split anew. */
     fn wants_split(&self, n: u32, eye: [f64; 3]) -> bool {
         let node = &self.nodes[n as usize];
-        let still = node.particle.is_none_or(|p| !self.particle(p).awake);
-        node.piece.divisible() && still && !node.pinned && self.distance(n, node.particle, eye) < self.reach(n)
+        node.piece.divisible() && !node.pinned && self.distance(n, node.particle, eye) < self.reach(n)
     }
 
-    /** Whether node `n`, split, is to be merged: far enough, its parts not split, none moving, and nothing broken under it. */
+    /** Whether node `n`, split, is to be merged: far enough, its parts not split, all awake or all asleep, and nothing broken under it. */
     fn wants_merge(&self, n: u32, eye: [f64; 3]) -> bool {
         let node = &self.nodes[n as usize];
         let children = node.children.as_ref().expect("children");
         let mut parts = children.iter().filter_map(|&c| self.nodes[c as usize].particle);
         !node.pinned
             && children.iter().all(|&c| self.nodes[c as usize].children.is_none())
-            && parts.clone().all(|p| !self.particle(p).awake)
+            && parts.clone().all(|p| self.particle(p).awake == parts.clone().next().is_some_and(|first| self.particle(first).awake))
             && self.distance(n, parts.next(), eye) > self.reach(n) * HYSTERESIS
     }
 
@@ -221,13 +268,18 @@ impl World {
  * `parts` of `whole`, weighed: their masses and volumes as they are to
  * each other, adding up to its own; evenly, if they say nothing. Where
  * each is is as it says: only near enough where `whole` is.
+ * Each one's inertia is as it says, for how heavy it is weighed: it adds
+ * up to the whole's where the generator's does (README.md).
  */
 pub fn weighed(whole: &Matter, parts: Vec<Arc<dyn Piece>>) -> Vec<(Arc<dyn Piece>, Matter)> {
     let matters: Vec<Matter> = parts.iter().map(|p| p.matter()).collect();
     let n = parts.len() as f64;
     let (mass, volume) = (matters.iter().map(|m| m.mass).sum::<f64>(), matters.iter().map(|m| m.volume).sum::<f64>());
     let share = |own: f64, all: f64, of: f64| if all > 0.0 { of * own / all } else { of / n };
-    let out =
-        matters.into_iter().map(|m| Matter { mass: share(m.mass, mass, whole.mass), volume: share(m.volume, volume, whole.volume), ..m });
+    let out = matters.into_iter().map(|m| {
+        let heavy = share(m.mass, mass, whole.mass);
+        let inertia = m.inertia.map(|row| row.map(|i| if m.mass > 0.0 { i * heavy / m.mass } else { 0.0 }));
+        Matter { mass: heavy, volume: share(m.volume, volume, whole.volume), inertia, ..m }
+    });
     parts.into_iter().zip(out).collect()
 }

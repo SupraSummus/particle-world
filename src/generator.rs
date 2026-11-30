@@ -5,6 +5,7 @@
 //! the piece into what. What a piece says it weighs is an estimate: its
 //! parts are weighed so as to add up to it (lod.rs), so nothing a generator
 //! misses is lost or made, and a generator need only estimate well.
+//! Inertia is not weighed: a piece's is as it says (README.md).
 
 use std::sync::Arc;
 
@@ -38,11 +39,36 @@ impl Box3 {
     }
 }
 
+/** How matter resists turning, kg m²: about its centre of mass, along the world's axes as it was generated. */
+pub type Inertia = [[f64; 3]; 3];
+
+/** The inertia of a box of `sides`, `mass` spread evenly in it. */
+pub fn even(mass: f64, sides: [f64; 3]) -> Inertia {
+    let [x, y, z] = sides.map(|s| mass * s * s / 12.0);
+    [[y + z, 0.0, 0.0], [0.0, x + z, 0.0], [0.0, 0.0, x + y]]
+}
+
+/** What `mass` at `d` from a point adds to the inertia about that point. */
+pub fn apart(mass: f64, d: [f64; 3]) -> Inertia {
+    let dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    std::array::from_fn(|i| std::array::from_fn(|j| mass * (if i == j { dd } else { 0.0 } - d[i] * d[j])))
+}
+
+/** `a + k·b`. */
+pub fn plus(a: &Inertia, b: &Inertia, k: f64) -> Inertia {
+    std::array::from_fn(|i| std::array::from_fn(|j| a[i][j] + k * b[i][j]))
+}
+
+/** The inertia of `parts`, each (how heavy, where, its own), together about `centre`. */
+pub fn together(parts: impl Iterator<Item = (f64, [f64; 3], Inertia)>, centre: [f64; 3]) -> Inertia {
+    parts.fold([[0.0; 3]; 3], |sum, (mass, at, own)| plus(&plus(&sum, &own, 1.0), &apart(mass, [0, 1, 2].map(|i| at[i] - centre[i])), 1.0))
+}
+
 /**
  * What a piece is: how heavy (kg), how much room its matter takes (m³),
- * where its centre of mass is (m), what it is of, and which thing it is
- * of: the generator's own mark, for it to say what holds; NOTHING for the
- * ground, water, and squares of many things.
+ * where its centre of mass is (m), how it resists turning, what it is of,
+ * and which thing it is of: the generator's own mark, for it to say what
+ * holds; NOTHING for the ground, water, and squares of many things.
  * A particle of it is of its material's colour.
  */
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +76,7 @@ pub struct Matter {
     pub mass: f64,
     pub volume: f64,
     pub centre: [f64; 3],
+    pub inertia: Inertia,
     pub material: Material,
     pub thing: u32,
 }

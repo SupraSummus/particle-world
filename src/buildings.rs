@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::generator::{Box3, Matter, Piece};
+use crate::generator::{Box3, Matter, Piece, even};
 use crate::thing::{Frame, Shape, Thing, counted, long, touching};
 use crate::{FINEST, Material};
 
@@ -241,7 +241,9 @@ pub struct Boulder {
 impl Piece for Boulder {
     fn matter(&self) -> Matter {
         let volume = 4.0 / 3.0 * std::f64::consts::PI * self.r.powi(3);
-        Matter { mass: volume * 2600.0, volume, centre: self.centre, material: Material::Rock, thing: self.id }
+        // As its particle is: a box as large (Piece::sides).
+        let (mass, inertia) = (volume * 2600.0, even(volume * 2600.0, [volume.cbrt(); 3]));
+        Matter { mass, volume, centre: self.centre, inertia, material: Material::Rock, thing: self.id }
     }
 
     fn bounds(&self) -> Box3 {

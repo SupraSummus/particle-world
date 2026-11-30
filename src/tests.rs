@@ -4,14 +4,15 @@
 //! stands and falls once cut, a tree woken that stands and wakes whole
 //! again, and falls the same on any number of threads; a tree that falls
 //! as its first parts, a trunk and a crown; a post moved, merged far off
-//! and split again where it lay; and a block that moves as worked out by hand.
+//! and split again where it lay; a block that moves as worked out by hand,
+//! and split and merged in flight goes on as it went.
 
 use std::sync::Arc;
 
 use crate::forest::{BASE, Rolling, Tree, Trees, whole};
-use crate::generator::{Matter, Piece};
+use crate::generator::{Matter, Piece, together};
 use crate::thing::{Frame, Many, Region, Scatter, Shape, Thing, touching};
-use crate::turn::{apply, matrix};
+use crate::turn::{about, add, apply, cross, dot, matrix, sub};
 use crate::{FINEST, Material, World, delta, fixed, metres, moved, outside};
 
 #[test]
@@ -143,6 +144,9 @@ fn a_node_is_what_its_way_down_makes_it() {
 fn weighed(world: &World) {
     let (mut split, mut off) = (0, 0.0f64);
     let (mut wrong, mut all) = (0.0, 0.0);
+    let mut turning = 0.0;
+    // Things whole, against their materials: how many, and how far off, summed and at most.
+    let mut things = (0, 0.0, 0.0f64);
     for node in &world.nodes {
         let Some(children) = &node.children else { continue };
         let whole = node.matter;
@@ -151,6 +155,22 @@ fn weighed(world: &World) {
         let volume: f64 = parts.iter().map(|n| n.matter.volume).sum();
         assert!((mass - whole.mass).abs() <= 1e-9 * whole.mass, "mass {mass} of {}", whole.mass);
         assert!((volume - whole.volume).abs() <= 1e-9 * whole.volume, "volume {volume} of {}", whole.volume);
+        // How far its parts' inertias, about their centre of mass, are from its own: how well its generator estimated that.
+        let middle = [0, 1, 2].map(|i| parts.iter().map(|n| n.matter.mass * n.matter.centre[i]).sum::<f64>() / mass);
+        let inertia = together(parts.iter().map(|n| (n.matter.mass, n.matter.centre, n.matter.inertia)), middle);
+        let size = (0..3).map(|i| whole.inertia[i][i]).sum::<f64>();
+        let apart =
+            (0..3).flat_map(|i| (0..3).map(move |j| (i, j))).map(|(i, j)| (inertia[i][j] - whole.inertia[i][j]).abs()).fold(0.0, f64::max)
+                / size;
+        turning += mass * apart;
+        if whole.thing != 0 && parts.iter().any(|n| n.matter.material != whole.material) {
+            things = (things.0 + 1, things.1 + apart, things.2.max(apart));
+        }
+        // A thing's sites are counted: theirs add up.
+        assert!(
+            whole.thing == 0 || parts.iter().any(|n| n.matter.material != whole.material) || apart < 1e-9,
+            "sites' inertias add up: {apart:.1e} off"
+        );
         // How much weighing changed what the generator said.
         let said: f64 = parts.iter().map(|n| n.piece.matter().mass).sum();
         wrong += mass * (said / mass).ln().abs();
@@ -165,6 +185,14 @@ fn weighed(world: &World) {
     let mean = wrong / all;
     assert!(mean < 0.05f64.ln_1p(), "estimates off by {:.1}% on average", mean.exp_m1() * 100.0);
     assert!(off / all < 0.02, "centres of mass off by {:.3} of their pieces' sizes on average", off / all);
+    eprintln!("estimates off by {:.2}% on average, inertias by {:.2}%", mean.exp_m1() * 100.0, turning / all * 100.0);
+    eprintln!(
+        "{} things whole: their inertias off by {:.2}% on average, {:.2}% at most",
+        things.0,
+        things.1 / things.0 as f64 * 100.0,
+        things.2 * 100.0
+    );
+    assert!(turning / all < 0.05, "inertias off by {:.1}% of their pieces' on average", turning / all * 100.0);
 }
 
 #[test]
@@ -571,4 +599,63 @@ fn a_block_moves_as_it_should() {
             assert!(!of_many || (many / should - 1.0).abs() < 0.03, "{what}: to its finest {many:.3} for {should:.3}");
         }
     }
+}
+
+/**
+ * Matter in motion, split and merged, goes on as it went: a block thrown
+ * up turning, split to its finest in flight, and merged again. Its
+ * momentum, its angular momentum about its centre of mass, and its energy
+ * of motion are what they were, each time.
+ */
+#[test]
+fn moving_matter_split_and_merged_goes_on_as_it_went() {
+    let ground = crate::ground::layer(Arc::new(Rolling::new(1, 0.0)), crate::ground::Layer::Ground);
+    let root = Many(ground.into_iter().chain(Region::root(Arc::new(Block([3, 12, 3])))).collect());
+    let mut world = seen_from_afar(Arc::new(root), Material::Wood, 0);
+    let moving = |world: &World| -> Vec<u32> { world.awake.iter().copied().filter(|&p| p != world.player).collect() };
+    let block = moving(&world)[0];
+    (world.particle_mut(block).vel, world.particle_mut(block).spin) = ([1.0, 9.0, 0.5], [0.3, 0.2, -2.0]);
+    // How it goes: how many particles, their momentum, their angular momentum about their centre of mass, their energy of motion.
+    let goes = |world: &World| -> (usize, [f32; 3], [f32; 3], f32) {
+        let all = moving(world);
+        let (mut mass, mut middle, mut momentum) = (0.0, [0.0; 3], [0.0; 3]);
+        for &p in &all {
+            let particle = world.particle(p);
+            mass += particle.mass;
+            middle = add(middle, delta(particle.pos, fixed(STANDS)), particle.mass);
+            momentum = add(momentum, particle.vel, particle.mass);
+        }
+        let (mut turning, mut energy) = ([0.0; 3], 0.0);
+        for &p in &all {
+            let particle = world.particle(p);
+            let own = apply(&about(&matrix(particle.turn), &world.inertia(p)), particle.spin);
+            let arm = sub(delta(particle.pos, fixed(STANDS)), middle.map(|m| m / mass));
+            turning = add(add(turning, own, 1.0), cross(arm, sub(particle.vel, momentum.map(|m| m / mass))), particle.mass);
+            energy += (particle.mass * dot(particle.vel, particle.vel) + dot(particle.spin, own)) / 2.0;
+        }
+        (all.len(), momentum, turning, energy)
+    };
+    // How far `b` is off `a`, of how large `a` is.
+    let off = |a: [f32; 3], b: [f32; 3]| crate::turn::length(sub(a, b)) / crate::turn::length(a);
+    let (near, far) = ([STANDS[0] + 3.0, STANDS[1] + 1.7, STANDS[2]], [BASE + 700.0, BASE + 50.0, BASE]);
+    run(&mut world, 0.2);
+    let whole = goes(&world);
+    while world.refine(near, usize::MAX) > 0 {}
+    let split = goes(&world);
+    assert!(whole.0 == 1 && split.0 > 100, "split in flight: {} particles of {}", split.0, whole.0);
+    let (momentum, turning, energy) = (off(whole.1, split.1), off(whole.2, split.2), (split.3 / whole.3 - 1.0).abs());
+    eprintln!(
+        "split in flight, {} particles: momentum off by {momentum:.1e}, angular momentum {turning:.1e}, energy {energy:.1e}",
+        split.0
+    );
+    assert!(momentum < 1e-4 && turning < 1e-4 && energy < 1e-4, "split, it goes on as it went");
+    run(&mut world, 0.2);
+    let flown = goes(&world);
+    while world.refine(far, usize::MAX) > 0 {}
+    let merged = goes(&world);
+    assert_eq!(merged.0, 1, "merged in flight");
+    let (momentum, turning, energy) = (off(flown.1, merged.1), off(flown.2, merged.2), merged.3 / flown.3 - 1.0);
+    eprintln!("merged in flight: momentum off by {momentum:.1e}, angular momentum {turning:.1e}, energy {energy:.1e}");
+    // Its parts' motion past each other, bonds giving, is lost: no more.
+    assert!(momentum < 1e-4 && turning < 1e-3 && energy <= 1e-4 && energy > -1e-2, "merged, it goes on as it went");
 }
