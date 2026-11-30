@@ -7,7 +7,9 @@
 //! world, split near the eye into the pieces its generator says, merged
 //! far from it (lod.rs, generator.rs); what one sees is main.rs's. Matter
 //! rests asleep, where its node's frame has it, till woken (sim.rs).
-//! Each particle holds heat, passed to those it touches (heat.rs).
+//! Each particle holds amounts that add up, a node's its parts': heat,
+//! passed to those it touches, and how much of it is alight and burnt out,
+//! as fire goes through it (heat.rs).
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -113,8 +115,8 @@ pub enum Material {
  * holds to another its generator says, how much its material does. What
  * a kilogram of it holds of heat a kelvin, J; how readily heat goes
  * through it, W/(m K): through what burns, as its flames carry it, not as
- * it conducts; and how warm it kindles, K over the air: never, if it does
- * not burn.
+ * it conducts; and how fast fire goes through it, m/s: not at all, if it
+ * does not burn.
  *
  * Stone and wood are as stiff and as strong as the world's, about: a bond
  * breaks by what it carries (sim.rs). Leaves are stronger, to hold a crown
@@ -128,7 +130,7 @@ pub struct Props {
     pub strength: f32,
     pub holds: f32,
     pub passes: f32,
-    pub kindles: f32,
+    pub burns: f32,
 }
 
 impl Material {
@@ -139,18 +141,16 @@ impl Material {
     }
 
     pub fn props(self) -> Props {
-        // Heat: stone and earth, water, flesh, and what burns.
-        let never = f32::INFINITY;
+        // Heat: stone and earth, water, flesh, and what burns: all as fast, as a piece of several is of one (README.md).
         let heat = |m: Material| match m {
-            Material::Water => (4200.0, 0.6, never),
-            Material::Flesh => (3500.0, 0.5, never),
-            Material::Wood => (1700.0, 200.0, 300.0),
-            Material::Leaves | Material::Hay => (1700.0, 200.0, 250.0),
-            _ => (800.0, 1.0, never),
+            Material::Water => (4200.0, 0.6, 0.0),
+            Material::Flesh => (3500.0, 0.5, 0.0),
+            Material::Wood | Material::Leaves | Material::Hay => (1700.0, 200.0, 0.05),
+            _ => (800.0, 1.0, 0.0),
         };
         let p = |density, color, friction, (stiffness, strength)| {
-            let (holds, passes, kindles) = heat(self);
-            Props { density, color, friction, stiffness, strength, holds, passes, kindles }
+            let (holds, passes, burns) = heat(self);
+            Props { density, color, friction, stiffness, strength, holds, passes, burns }
         };
         // The ground holds roots; water and flesh hold nothing.
         let (ground, wood, soft, stony, loose) = ((2e8, 5e5), (1e10, 4e7), (4e6, 1.2e6), (2e10, 1e6), (2e9, 0.0));
@@ -190,12 +190,22 @@ pub struct Particle {
      * there is.
      */
     pub half: [f32; 3],
+    /** Where the middle of its box is, from its centre of mass, in its own frame: matter is not as heavy all through. */
+    pub off: V3,
     /** How much its box is rounded by: the walker's is a ball, to roll up what it walks into. */
     pub round: f32,
     pub mass: f32,
     pub material: Material,
     /** The heat it holds over what it has as warm as the air, in whole units (heat.rs). */
     pub heat: i64,
+    /**
+     * How much of it is alight, and how much has burnt out, in grams of
+     * what it was unburnt; and where the middle of the two is, from its
+     * centre of mass, in its own frame (heat.rs).
+     */
+    pub alight: i64,
+    pub burnt: i64,
+    pub fire: V3,
     /** The class of grid cells it is found in. */
     pub level: u8,
     /** A shade of its material, by where it was born. */
@@ -206,15 +216,38 @@ pub struct Particle {
     /** How long it has been still, in s: within STILL of `anchor`, where it was and how turned. */
     pub calm: f32,
     pub anchor: (Pos, Quat),
+    /** When it was last asked to be finer than it is, by the world's clock, s (lod.rs): never, as born. */
+    pub asked: f64,
     /** The node of the tree of matter it is of. */
     pub node: u32,
     pub bonds: Vec<u32>,
 }
 
 impl Particle {
-    /** How far it reaches from its centre along each of the world's axes, turned as it is. */
-    pub fn extent(&self) -> V3 {
+    /** How far its box reaches from its middle along each of the world's axes, turned as it is. */
+    pub fn wide(&self) -> V3 {
         turn::extent(&matrix(self.turn), self.half).map(|e| e + self.round)
+    }
+
+    /** How far it reaches from its centre of mass along each of the world's axes. */
+    pub fn extent(&self) -> V3 {
+        let (wide, off) = (self.wide(), turn::apply(&matrix(self.turn), self.off));
+        [0, 1, 2].map(|i| wide[i] + off[i].abs())
+    }
+
+    /** Where the middle of its box is. */
+    pub fn middle(&self) -> Pos {
+        moved(self.pos, turn::apply(&matrix(self.turn), self.off))
+    }
+
+    /** From the middle of its box to `at`, in its frame. */
+    pub fn to(&self, at: Pos) -> V3 {
+        turn::sub(self.local(delta(at, self.pos)), self.off)
+    }
+
+    /** How far `at` is outside its box, m: 0 within. */
+    pub fn out(&self, at: Pos) -> f32 {
+        outside(self.to(at), self.half)
     }
 
     /** How far it reaches along an axis at most. */
@@ -229,7 +262,7 @@ impl Particle {
 
     /** How fast its matter goes at most, m/s: along, and turning. */
     pub fn speed(&self) -> f32 {
-        length(self.vel) + length(self.spin) * (length(self.half) + self.round)
+        length(self.vel) + length(self.spin) * (length(self.half) + length(self.off) + self.round)
     }
 }
 
@@ -255,6 +288,12 @@ pub struct Node {
     pub piece: Arc<dyn Piece>,
     /** What its piece is, its mass and volume made to add up with its siblings' to its parent's. */
     pub matter: Matter,
+    /** Its particle's box, half of each side, and where its middle is from its centre of mass, as its piece says. */
+    pub half: [f32; 3],
+    pub off: [f32; 3],
+    /** Where its matter is, its piece's bounds, so: what its heat and its fire pass through (heat.rs). */
+    pub span: [f32; 3],
+    pub mid: [f32; 3],
     pub children: Option<Vec<u32>>,
     pub particle: Option<u32>,
     /** Under it a bond broke, or matter was taken away: kept split. */
@@ -322,13 +361,25 @@ pub struct World {
     pub grounded: bool,
     /** How many threads contacts are found and particles moved on. */
     pub threads: usize,
-    /** Particles moving matter struck, to wake. */
-    pub struck: Vec<u32>,
+    /** Particles moving matter struck, and where: to wake. */
+    pub struck: Vec<(u32, Pos)>,
     /** Particles that hold heat, and maybe some that no longer do: heat.rs sorts them out each step. */
     hot: Vec<u32>,
     /** All the heat ever made, by burning and by hand, and all lost, to the air and with matter taken away: the heat in matter is their difference. */
     pub made: i64,
     pub lost: i64,
+    /** All the matter ever set alight, in grams, less what was taken away: the matter alight and burnt out is as much. */
+    pub lit: i64,
+    /** How long it has gone on, s. */
+    pub now: f64,
+    /** Points held worked out since it began, bonds' and contacts': what its steps cost. */
+    pub asks: usize,
+    /**
+     * Matter woken is split to its finest, and stays so: none of it is
+     * made one particle again for keeping together. As it was, to compare
+     * with (README.md).
+     */
+    pub finest: bool,
 }
 
 const NONE: u32 = u32::MAX;
@@ -353,6 +404,10 @@ impl World {
             hot: Vec::new(),
             made: 0,
             lost: 0,
+            lit: 0,
+            now: 0.0,
+            asks: 0,
+            finest: false,
         };
         let (mass, density) = (80.0, Material::Flesh.props().density);
         let round = generator::radius(f64::from(mass / density)) as f32;
@@ -362,16 +417,21 @@ impl World {
             turn: UNTURNED,
             spin: [0.0; 3],
             half: [0.0; 3],
+            off: [0.0; 3],
             round,
             mass,
             material: Material::Flesh,
             heat: 0,
+            alight: 0,
+            burnt: 0,
+            fire: [0.0; 3],
             level: class(round),
             shade: 0,
             awake: true,
             woken: true,
             calm: 0.0,
             anchor: (fixed(at), UNTURNED),
+            asked: f64::NEG_INFINITY,
             node: NONE,
             bonds: Vec::new(),
         };
@@ -561,27 +621,28 @@ impl World {
     }
 
     /**
-     * Whether `p` and `q` hold together: their boxes touch across a face
-     * or an edge, or overlap, and each one's piece says. Held by
-     * either, they are bonded; by both, they are of one piece of matter,
-     * and move together. Roots hold to the ground, the ground to nothing:
-     * a tree is anchored, and the ground is not of it.
-     * Judged as generated: a leaf hanging from its clump is of its tree still.
+     * Whether nodes `a` and `b` hold together, as generated: their boxes
+     * touch across a face or an edge, or overlap, and each one's piece
+     * says. Held by either, they are bonded; by both, they are of one
+     * piece of matter, and move together. Roots hold to the ground, the
+     * ground to nothing: a tree is anchored, and the ground is not of it.
      */
-    fn holding(&self, p: u32, q: u32) -> [bool; 2] {
-        let node = |p: u32| self.nodes.get(self.particle(p).node as usize);
-        let (Some(a), Some(b)) = (node(p), node(q)) else { return [false; 2] };
-        if !self.together(p, q) {
-            return [false; 2];
-        }
-        // As generated, unturned: how far their boxes overlap, along each axis. Apart along none, within a
-        // centimetre, and overlapping along one at least: touching across a face or an edge, not at a corner alone.
-        let over =
-            [0, 1, 2].map(|i| self.particle(p).half[i] + self.particle(q).half[i] - (a.matter.centre[i] - b.matter.centre[i]).abs() as f32);
+    pub(crate) fn holds(&self, a: u32, b: u32) -> [bool; 2] {
+        let (a, b) = (&self.nodes[a as usize], &self.nodes[b as usize]);
+        // How far their boxes overlap, along each axis. Apart along none, within a centimetre, and
+        // overlapping along one at least: touching across a face or an edge, not at a corner alone.
+        let middle = |n: &Node, i: usize| n.matter.centre[i] + f64::from(n.off[i]);
+        let over = [0, 1, 2].map(|i| a.half[i] + b.half[i] - (middle(a, i) - middle(b, i)).abs() as f32);
         if over.iter().any(|&o| o < -0.01) || over.iter().all(|&o| o < 0.01) {
             return [false; 2];
         }
         [a.piece.holds(&a.matter, &b.matter), b.piece.holds(&b.matter, &a.matter)]
+    }
+
+    /** Whether `p` and `q` hold together: as generated, if they lie so still. A leaf hanging from its clump is of its tree still. */
+    fn holding(&self, p: u32, q: u32) -> [bool; 2] {
+        let (a, b) = (self.particle(p).node, self.particle(q).node);
+        if a == NONE || b == NONE || !self.together(p, q) { [false; 2] } else { self.holds(a, b) }
     }
 
     /**
@@ -591,8 +652,13 @@ impl World {
      * one particle again (lod.rs).
      */
     pub(crate) fn together(&self, p: u32, q: u32) -> bool {
+        self.apart(p, q) < lod::TOGETHER
+    }
+
+    /** How far `p` and `q` lie from where each one's frame has the other, as they were generated, m: the farther of the two. */
+    pub(crate) fn apart(&self, p: u32, q: u32) -> f64 {
         let born = |p: u32| self.nodes.get(self.particle(p).node as usize).map(|n| n.matter.centre);
-        let (Some(cp), Some(cq)) = (born(p), born(q)) else { return false };
+        let (Some(cp), Some(cq)) = (born(p), born(q)) else { return f64::MAX };
         // How far `b`'s matter is from where `a`'s frame has it: along, and turned.
         let off = |a: &Particle, b: &Particle, by: [f64; 3]| {
             let turned = length(turn::angle(turn::mul(b.turn, turn::inverse(a.turn)))) * length(b.half);
@@ -600,7 +666,7 @@ impl World {
         };
         let (a, b) = (self.particle(p), self.particle(q));
         let by = [0, 1, 2].map(|i| cq[i] - cp[i]);
-        off(a, b, by).max(off(b, a, by.map(|x| -x))) < lod::TOGETHER
+        off(a, b, by).max(off(b, a, by.map(|x| -x)))
     }
 
     /** Those never woken that hold to `p` or it to them, as generated. */
@@ -622,35 +688,40 @@ impl World {
 
     /**
      * Wakes `p` and what is of one piece of matter with it, through and
-     * through, awake or not: all that moves with it, split first, no
-     * deeper in the tree of matter than `finest` (u32::MAX: to its finest).
-     * What of it slept on would be fixed, and hold the rest.
+     * through, awake or not: all that moves with it. What of it slept on
+     * would be fixed, and hold the rest. Each as coarse as it holds
+     * together, made one particle first (World::gathered).
      */
-    pub fn wake(&mut self, p: u32, finest: u32) {
-        let (mut found, mut seen, mut stack) = (Vec::new(), std::collections::HashSet::new(), vec![p]);
-        while let Some(p) = stack.pop() {
-            let Some(Some(particle)) = self.particles.get(p as usize) else { continue };
-            let n = particle.node;
-            if self.nodes.get(n as usize).is_some_and(|node| node.piece.divisible()) && self.depth(n) < finest {
+    pub fn wake(&mut self, p: u32) {
+        // By node: particles made one are others.
+        let (mut found, mut seen, mut stuck) = (Vec::new(), std::collections::HashSet::new(), std::collections::HashSet::new());
+        let mut stack = vec![self.particle(p).node];
+        while let Some(n) = stack.pop() {
+            if self.nodes.get(n as usize).is_none_or(|node| node.particle.is_none()) {
+                continue;
+            }
+            if self.finest && self.nodes[n as usize].piece.divisible() {
                 self.split(n);
-                let parts: Vec<u32> =
-                    self.nodes[n as usize].children.iter().flatten().filter_map(|&c| self.nodes[c as usize].particle).collect();
-                stack.extend(parts);
+                stack.extend(self.nodes[n as usize].children.iter().flatten());
                 continue;
             }
-            if !seen.insert(p) {
+            let n = if self.finest { n } else { self.gathered(n, &mut stuck) };
+            if !seen.insert(n) {
                 continue;
             }
-            found.push(p);
+            found.push(n);
             // Woken, it was bonded then with all it holds to; never woken, its piece says too.
+            let p = self.nodes[n as usize].particle.expect("its particle");
             let mut with = self.bonded(p);
             if !self.particle(p).woken {
                 with.extend(self.holders(p));
             }
-            stack.extend(with.into_iter().filter(|&q| self.holding(p, q) == [true; 2]).collect::<Vec<_>>());
+            stack.extend(with.into_iter().filter(|&q| self.holding(p, q) == [true; 2]).map(|q| self.particle(q).node));
         }
-        for p in found {
-            self.rouse(p);
+        for n in found {
+            if let Some(p) = self.nodes[n as usize].particle {
+                self.rouse(p);
+            }
         }
     }
 
@@ -683,7 +754,22 @@ impl World {
         let particle = self.particle_mut(p);
         particle.awake = false;
         (particle.vel, particle.spin) = ([0.0; 3], [0.0; 3]);
-        particle.level = class(particle.reach());
+        let level = class(self.far(p));
+        self.particle_mut(p).level = level;
         self.rest(p);
+    }
+
+    /**
+     * How far `p`'s matter may reach from its centre along an axis at
+     * most, turned as it is: its box, and where its piece says its matter
+     * is. What it is found by.
+     */
+    pub(crate) fn far(&self, p: u32) -> f32 {
+        let particle = self.particle(p);
+        let (m, reach) = (matrix(particle.turn), particle.reach());
+        self.nodes.get(particle.node as usize).map_or(reach, |n| {
+            let (wide, mid) = (turn::extent(&m, n.span), turn::apply(&m, n.mid));
+            (0..3).map(|i| wide[i] + mid[i].abs()).fold(reach, f32::max)
+        })
     }
 }

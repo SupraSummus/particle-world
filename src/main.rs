@@ -202,7 +202,7 @@ impl Game {
         let broken = self.world.step(DT, SUBSTEPS);
         self.frame += 1;
         self.tell_broken(&broken);
-        self.world.wake_struck();
+        self.world.recut(DT);
         self.world.warm(DT);
         let stepped = Instant::now();
         // Split anew once the eye has gone a finest particle's size, or what was left to do.

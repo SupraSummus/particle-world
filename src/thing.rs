@@ -207,6 +207,11 @@ impl Piece for Sites {
         self.shape.frame().sides(self.count.min, self.count.max)
     }
 
+    /** Of the box of its sites: not where they are heaviest. */
+    fn middle(&self) -> Option<[f64; 3]> {
+        Some(self.shape.frame().place([0, 1, 2].map(|i| (self.count.min[i] + self.count.max[i]) as f64 * FINEST / 2.0)))
+    }
+
     fn divisible(&self) -> bool {
         self.count.n > 1
     }

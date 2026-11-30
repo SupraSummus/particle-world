@@ -7,6 +7,9 @@
 //! what is awake on it. A particle still long enough, among neighbours as still, sleeps again.
 //! Groups of particles are moved together first, each substep, coarse to
 //! fine, so what is far moves as soon as what is near (sim/coarse.rs).
+//! Before a step, what would meet another and is to be finer there is
+//! split (World::met); after it, what was struck asleep wakes, and awake
+//! parts that keep to each other are made one (World::recut).
 //!
 //! Places are fixed point; the solver sees only differences between them,
 //! and each particle's displacement in the substep, small floats.
@@ -14,10 +17,8 @@
 mod coarse;
 mod meet;
 
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-
 use crate::turn::{Mat, Quat, V3, about, add, angle, apply, back, cross, dot, inverse, inverted, length, matrix, mul, sub, turned};
-use crate::{Bond, Cells, FINEST, Material, NONE, Pos, World, delta, moved, outside, size};
+use crate::{Bond, Cells, FINEST, Material, NONE, Pos, World, delta, moved, size};
 use meet::{Point, Solid, meet};
 
 const GRAVITY: f32 = 9.81;
@@ -26,9 +27,10 @@ const AIR: f32 = 30.0;
 /**
  * How far a particle may go and be still, m, and for how long it is still
  * before it sleeps, s: it may tremble in place, as Jacobi's corrections do.
+ * As long, matter asked to be finer stays so (lod.rs).
  */
 const STILL: f32 = 0.03;
-const DROWSE: f32 = 1.0;
+pub(crate) const DROWSE: f32 = 1.0;
 /** How far contacts look past a particle for what it may meet within a step, at most, m. */
 const MARGIN: f32 = 0.1;
 /** How fast moving matter comes at what it wakes, striking it, m/s. */
@@ -197,7 +199,7 @@ impl World {
     pub(crate) fn moving(&self) -> Cells {
         let mut moving = Cells::default();
         for &a in self.awake.iter().filter(|&&a| a != self.player) {
-            let level = crate::class(self.particle(a).reach()).max(1);
+            let level = crate::class(self.far(a)).max(1);
             moving[level as usize].entry(World::cell(self.particle(a).pos, level)).or_default().push(a);
         }
         moving
@@ -242,6 +244,98 @@ impl World {
     }
 
     /**
+     * How heavy a particle may be where it meets `q`, and be no finer: no
+     * heavier than twice an awake one, as each settles what it meets with
+     * that alone, and the heavier would press through the lighter,
+     * though it lay on the ground. And not at all, were its box mostly
+     * empty (`loose`): its matter may not be where it is met.
+     */
+    fn may(&self, loose: bool, q: u32) -> f32 {
+        let other = self.particle(q);
+        if loose {
+            0.0
+        } else if other.awake && q != self.player {
+            2.0 * other.mass
+        } else {
+            f32::MAX
+        }
+    }
+
+    /**
+     * Where particles would meet others within a step of `dt`, of
+     * `pairs`, that are to be finer there first (World::may): each one's
+     * node, where, how near that its parts are asked, and how heavy they
+     * may be. Not those that lie as generated: born so, they rest so.
+     */
+    fn met(&self, pairs: &[(u32, u32)], dt: f32) -> Vec<(u32, Pos, f32, f32)> {
+        let mut met = Vec::new();
+        for &(a, b) in pairs {
+            let (pa, pb) = (self.particle(a), self.particle(b));
+            let heavy = [
+                if pa.awake { self.may(self.loose(a), b) } else { f32::MAX },
+                if pb.awake { self.may(self.loose(b), a) } else { f32::MAX },
+            ];
+            let finer = |p: u32, heavy: f32| self.particle(p).mass > heavy && self.divisible(p);
+            if !(finer(a, heavy[0]) || finer(b, heavy[1])) || self.finest || self.together(a, b) {
+                continue;
+            }
+            let near = (pa.speed() + pb.speed()) * dt * 1.5 + 0.01;
+            let (ta, tb) = (matrix(pa.turn), matrix(pb.turn));
+            let (xa, wide) = (delta(pa.middle(), pb.middle()), pa.half.map(|h| h + near));
+            let mut points = Vec::new();
+            meet(
+                Solid { x: xa, turn: &ta, half: wide, round: pa.round },
+                Solid { x: [0.0; 3], turn: &tb, half: pb.half, round: pb.round },
+                &mut points,
+            );
+            for point in points {
+                for (p, from, turn, at, heavy) in [(a, xa, &ta, point.at[0], heavy[0]), (b, [0.0; 3], &tb, point.at[1], heavy[1])] {
+                    if finer(p, heavy) {
+                        met.push((self.particle(p).node, moved(pb.middle(), add(from, apply(turn, at), 1.0)), 2.0 * near, heavy));
+                    }
+                }
+            }
+        }
+        met
+    }
+
+    /**
+     * Whether node `n`'s parts, made one particle, would be asked to be
+     * finer at once, by what it would meet (World::may): splitting and
+     * merging by the one measure, they do not undo each other.
+     */
+    pub(crate) fn asked_finer(&self, n: u32, dt: f32) -> bool {
+        let node = &self.nodes[n as usize];
+        let parts: Vec<u32> = node.children.iter().flatten().filter_map(|&c| self.nodes[c as usize].particle).collect();
+        let Some(&first) = parts.first() else { return false };
+        // Where it would lie: as its first part's frame has it.
+        let (lies, born) = (self.particle(first), self.nodes[self.particle(first).node as usize].matter.centre);
+        let middle = crate::placed(lies.pos, lies.turn, [0, 1, 2].map(|k| node.matter.centre[k] + f64::from(node.off[k]) - born[k]));
+        let (turn, loose) = (matrix(lies.turn), node.matter.volume < 4.0 * node.half.iter().map(|&h| f64::from(h)).product::<f64>());
+        let reach = length(node.half) + lies.speed() * dt * 1.5 + MARGIN;
+        let mut near = Vec::new();
+        self.near(middle, reach, |q| near.push(q));
+        found(&self.moving(), middle, reach, |q| near.push(q));
+        near.into_iter().filter(|q| !parts.contains(q)).any(|q| {
+            let other = self.particle(q);
+            let bonded = parts
+                .iter()
+                .any(|&p| self.particle(p).bonds.iter().any(|&b| self.bonds[b as usize].as_ref().is_some_and(|k| k.a == q || k.b == q)));
+            if bonded || node.matter.mass as f32 <= self.may(loose, q) || self.together(first, q) {
+                return false;
+            }
+            let (wide, to) = (node.half.map(|h| h + (lies.speed() + other.speed()) * dt * 1.5 + 0.01), matrix(other.turn));
+            let mut points = Vec::new();
+            meet(
+                Solid { x: delta(middle, other.middle()), turn: &turn, half: wide, round: 0.0 },
+                Solid { x: [0.0; 3], turn: &to, half: other.half, round: other.round },
+                &mut points,
+            );
+            !points.is_empty()
+        })
+    }
+
+    /**
      * Moves what is awake on by `dt`, in `substeps`. The particles it
      * touches are taken out of the world into arrays of their own, their
      * places as floats relative to the walker, small; at the end each is
@@ -260,7 +354,18 @@ impl World {
      * The bonds that broke, by their ends.
      */
     pub fn step(&mut self, dt: f32, substeps: usize) -> Vec<[u32; 2]> {
-        let pairs = self.contacts(dt);
+        self.now += f64::from(dt);
+        // The pairs that may meet: what is to be finer where it would meet another split there first (World::met).
+        let pairs = loop {
+            let pairs = self.contacts(dt);
+            let met = self.met(&pairs, dt);
+            if met.is_empty() {
+                break pairs;
+            }
+            for (n, at, near, heavy) in met {
+                self.rend(n, at, near, |world, p| if heavy > 0.0 { world.particle(p).mass > heavy } else { world.loose(p) });
+            }
+        };
         // Local indices: the awake first, then the asleep they meet.
         let mut local: crate::Map<u32, u32> = crate::Map::default();
         let mut ids: Vec<u32> = Vec::new();
@@ -292,7 +397,8 @@ impl World {
         for &(a, b) in &pairs {
             let (a, b) = (index(a, &mut ids), index(b, &mut ids));
             let (pa, pb) = (self.particle(ids[a as usize]), self.particle(ids[b as usize]));
-            let born = |p: &crate::Particle| self.nodes.get(p.node as usize).map(|n| n.matter.centre);
+            let born =
+                |p: &crate::Particle| self.nodes.get(p.node as usize).map(|n| [0, 1, 2].map(|i| n.matter.centre[i] + f64::from(n.off[i])));
             let deep = match (born(pa), born(pb)) {
                 (Some(ca), Some(cb)) if self.together(ids[a as usize], ids[b as usize]) => {
                     (0..3).map(|i| pa.half[i] + pb.half[i] - (ca[i] - cb[i]).abs() as f32).fold(f32::MAX, f32::min).max(0.0)
@@ -319,16 +425,17 @@ impl World {
         let mut v: Vec<V3> = all().map(|p| p.vel).collect();
         let mut spin: Vec<V3> = all().map(|p| p.spin).collect();
         let mu: Vec<f32> = all().map(|p| p.material.props().friction).collect();
-        let start = at.x.clone();
+        let (start, start_turn) = (at.x.clone(), at.turn.clone());
         let h = dt / substeps as f32;
         let drag: Vec<f32> = ids.iter().map(|&p| (-AIR * self.volume(p) / self.particle(p).mass * h).exp()).collect();
         let half: Vec<V3> = all().map(|p| p.half).collect();
+        let off: Vec<V3> = all().map(|p| p.off).collect();
         let round: Vec<f32> = all().map(|p| p.round).collect();
         let player = local[&self.player] as usize;
         let walker_falls = !self.flying;
-        // The asleep that moving matter struck: to wake.
-        let struck: Vec<AtomicBool> = ids.iter().map(|_| AtomicBool::new(false)).collect();
-        let mut grounded = false;
+        // The asleep that moving matter struck, and where: to wake.
+        let mut struck: Vec<(u32, V3)> = Vec::new();
+        let (mut grounded, mut asks) = (false, 0);
         let turning: Vec<Mat> = (0..awake).map(|i| about(&at.turn[i], &inertia[i])).collect();
         // How easily each turns, the way it turns most easily: no more easily than this (Gershgorin's).
         let nimble: Vec<f32> = easy.iter().map(|e| e.iter().map(|row| row.iter().map(|x| x.abs()).sum()).fold(0.0, f32::max)).collect();
@@ -337,7 +444,7 @@ impl World {
             coarse::Matter { awake, w: &w, nimble: &nimble, inertia: &turning, mu: &mu, edges: &edges, bonds, h, substeps, threads };
         let fixed: Vec<Pos> = ids[..awake].iter().map(|&p| self.particle(p).pos).collect();
         let groups = coarse::Groups::new(&matter, &at, &fixed);
-        for _ in 0..substeps {
+        for substep in 0..substeps {
             let (prev, prev_q, prev_turn) = (at.x.clone(), at.q.clone(), at.turn.clone());
             for i in 0..awake {
                 if i != player || walker_falls {
@@ -354,13 +461,17 @@ impl World {
             // How fast each came, before anything held it.
             let (came, came_spin) = (v.clone(), spin.clone());
             // Where each pair meets, as they would go.
-            let solid =
-                |i: u32| Solid { x: at.x[i as usize], turn: &at.turn[i as usize], half: half[i as usize], round: round[i as usize] };
+            let solid = |i: u32| {
+                let (i, turn) = (i as usize, &at.turn[i as usize]);
+                Solid { x: add(at.x[i], apply(turn, off[i]), 1.0), turn, half: half[i], round: round[i] }
+            };
             let touches: Vec<Vec<Point>> = spread(threads, meeting.len(), 64, |k| {
                 let ((a, b, deep), mut points) = (meeting[k], Vec::new());
                 meet(solid(a), solid(b), &mut points);
                 // Each point's rest: the second's as deep in as the two were born.
                 points.retain_mut(|point| {
+                    // From each one's centre of mass, not its box's middle.
+                    point.at = [add(point.at[0], off[a as usize], 1.0), add(point.at[1], off[b as usize], 1.0)];
                     point.at[1] = add(point.at[1], back(&at.turn[b as usize], point.normal), -deep);
                     point.depth -= deep;
                     point.depth > 0.0
@@ -369,14 +480,15 @@ impl World {
             });
             groups.correct(&matter, &mut at, (&prev, &prev_turn), &touches);
             at.frames(&easy);
-            let (at_was, prev, prev_turn, came, came_spin) = (&at, &prev, &prev_turn, &came, &came_spin);
-            let gather = |i: usize| -> (V3, Quat, bool) {
+            let (at_was, prev, prev_turn, came, came_spin, start_turn) = (&at, &prev, &prev_turn, &came, &came_spin, &start_turn);
+            // Where it goes and how it is turned; whether the walker stands; what asleep it struck, and where; how many asks.
+            let gather = |i: usize| -> (V3, Quat, bool, Option<(u32, V3)>, usize) {
                 let at = at_was;
                 // What its bonds ask of it, along and turning, summed, and how many asks;
                 // and what the points it meets others at ask, and how many are pressed.
                 let (mut held, mut count) = (([0.0f32; 3], [0.0f32; 3]), 0.0f32);
                 let (mut met, mut pressed) = (([0.0f32; 3], [0.0f32; 3]), 0.0f32);
-                let mut grounded = false;
+                let (mut grounded, mut struck) = (false, None);
                 for e in &edges[i] {
                     let j = e.other as usize;
                     if e.bond != NONE {
@@ -396,9 +508,12 @@ impl World {
                         grounded |= i == player && n[1] > 0.6;
                         // A point where two meet is held only pushed: its gap the way out, by how far it is in.
                         let Some(push) = at.close(&w, (i, ri), (j, rj), n.map(|c| -c * depth.max(0.0)), 0.0, f32::MAX) else { continue };
-                        let came = -dot(n, sub(add(came[i], cross(came_spin[i], ri), 1.0), add(came[j], cross(came_spin[j], rj), 1.0)));
-                        if came > STRIKES && j >= awake && i != player {
-                            struck[j].store(true, Relaxed);
+                        // What is asleep is struck by what has come at it so fast since the step began: in a substep, what only trembles has.
+                        if j >= awake && i != player {
+                            let began = add(start[i], apply(&start_turn[i], point.at[usize::from(!e.first)]), 1.0);
+                            if -dot(n, sub(add(at.x[i], ri, 1.0), began)) > STRIKES * h * (substep + 1) as f32 {
+                                struck = Some((e.other, add(at.x[j], rj, 1.0)));
+                            }
                         }
                         // And across, from sliding as it has this substep: no harder than it is pushed, times friction.
                         let slid = at.slid((prev, prev_turn), point, e.first, (i, ri), (j, rj), n);
@@ -415,11 +530,13 @@ impl World {
                         (x, by) = (add(x, along, share), add(by, turning, share));
                     }
                 }
-                (x, turned(at.q[i], by), grounded)
+                (x, turned(at.q[i], by), grounded, struck, (count + pressed) as usize)
             };
             let gathered = spread(threads, awake, 256, gather);
             grounded = gathered.iter().any(|g| g.2);
-            for (i, (x, q, _)) in gathered.iter().enumerate() {
+            struck.extend(gathered.iter().filter_map(|g| g.3));
+            asks += gathered.iter().map(|g| g.4).sum::<usize>();
+            for (i, (x, q, ..)) in gathered.iter().enumerate() {
                 v[i] = sub(*x, prev[i]).map(|d| d / h * drag[i]);
                 spin[i] = angle(mul(*q, inverse(prev_q[i]))).map(|a| a / h * drag[i]);
             }
@@ -448,7 +565,7 @@ impl World {
                 if count > 0.0 { (add(now[i], slow, 1.0 / count), add(now_spin[i], slow_turn, 1.0 / count)) } else { (now[i], now_spin[i]) }
             };
             let slowed = spread(threads, awake, 256, slowing);
-            for (i, ((x, q, _), slow)) in gathered.into_iter().zip(slowed).enumerate() {
+            for (i, ((x, q, ..), slow)) in gathered.into_iter().zip(slowed).enumerate() {
                 (v[i], spin[i]) = slow;
                 (at.x[i], at.q[i]) = (x, q);
             }
@@ -462,8 +579,7 @@ impl World {
         });
         let gone: Vec<u32> = strained.map(|(_, e)| e.bond).collect();
         self.grounded = grounded;
-        let struck = ids.iter().zip(&struck).filter(|(_, s)| s.load(Relaxed)).map(|(&p, _)| p);
-        self.struck.extend(struck);
+        self.struck.extend(struck.into_iter().map(|(j, x)| (ids[j as usize], moved(origin, x))));
         for i in 0..awake {
             let d = sub(at.x[i], start[i]);
             let p = self.particle_mut(ids[i]);
@@ -477,13 +593,42 @@ impl World {
                 (p.anchor, p.calm) = ((p.pos, p.turn), 0.0);
             }
         }
-        let ends = |&id: &u32| self.bonds[id as usize].as_ref().map(|b| [b.a, b.b]).expect("a bond");
-        let broken = gone.iter().map(ends).collect();
-        for id in gone {
+        self.asks += asks;
+        // Where each is to be split is found before any is: splitting makes bonds anew.
+        let parted: Vec<_> = gone.iter().map(|&id| self.part(id)).collect();
+        let ends = |id: u32| self.bonds[id as usize].as_ref().map(|b| [b.a, b.b]).expect("a bond");
+        let broken: Vec<_> = gone.iter().zip(&parted).filter(|(_, part)| part.is_none()).map(|(&id, _)| (id, ends(id))).collect();
+        for &(id, _) in &broken {
             self.sever(id);
         }
+        for (n, at) in parted.into_iter().flatten().flatten() {
+            self.rend(n, at, 0.01, |_, _| true);
+        }
+        let broken = broken.into_iter().map(|(_, ends)| ends).collect();
         self.drowse();
         broken
+    }
+
+    /**
+     * The bond `id` is pulled too far apart. Between two that split no
+     * further it breaks, for good (World::sever): nothing to split.
+     * Coarse matter might break part way: an end that splits is split
+     * where the two hold, to its finest there, and its parts hold as
+     * they touch, anew. The nodes to split, and where.
+     */
+    fn part(&self, id: u32) -> Option<Vec<(u32, Pos)>> {
+        let bond = self.bonds[id as usize].as_ref().expect("a bond");
+        let (a, b) = (bond.a, bond.b);
+        if self.finest || !(self.divisible(a) || self.divisible(b)) {
+            return None;
+        }
+        // Where each one's box is nearest the other's middle.
+        let nearest = |p: u32, q: u32| {
+            let (p, q) = (self.particle(p), self.particle(q));
+            let l = p.to(q.pos);
+            (p.node, moved(p.middle(), apply(&matrix(p.turn), [0, 1, 2].map(|k| l[k].clamp(-p.half[k], p.half[k])))))
+        };
+        Some([nearest(a, b), nearest(b, a)].into_iter().filter(|&(n, _)| n != NONE).collect())
     }
 
     /**
@@ -541,7 +686,7 @@ impl World {
                 return;
             }
             let p = self.particle(q);
-            let (t, out) = within(p.local(delta(eye, p.pos)), p.local(dir), p.half);
+            let (t, out) = within(p.to(eye), p.local(dir), p.half);
             if t >= 0.0 && t <= out && t <= reach && best.is_none_or(|(_, u)| t < u) {
                 best = Some((q, t));
             }
@@ -561,6 +706,21 @@ impl World {
     }
 
     /**
+     * What the walker strikes, looking from `eye` along `dir`, and where:
+     * matter there as fine as can be, within `r` of where it is struck.
+     */
+    fn strikes(&mut self, eye: Pos, dir: [f32; 3], r: f32) -> Option<(u32, Pos)> {
+        let (_, t) = self.ray(eye, dir, REACH)?;
+        let at = moved(eye, dir.map(|d| d * t));
+        let mut near = self.awake.clone();
+        self.near(at, r, |q| near.push(q));
+        for n in near.into_iter().filter(|&q| q != self.player).map(|q| self.particle(q).node).collect::<Vec<_>>() {
+            self.rend(n, at, r, |_, _| true);
+        }
+        self.ray(eye, dir, REACH).map(|(p, _)| (p, at))
+    }
+
+    /**
      * A chop where the walker looks from `eye` along `dir`: the finest
      * matter within CHOP of where it strikes taken away, what it strikes
      * too; and what it strikes woken, with what holds to it: what holds it
@@ -568,17 +728,11 @@ impl World {
      * What it took, each its material and mass: nothing, if it struck nothing.
      */
     pub fn chop(&mut self, eye: Pos, dir: [f32; 3]) -> Vec<(Material, f32)> {
-        let Some((p, t)) = self.ray(eye, dir, REACH) else { return Vec::new() };
-        if !self.whole(p) {
-            return Vec::new();
-        }
-        self.wake(p, u32::MAX);
-        let at = moved(eye, dir.map(|d| d * t));
+        let Some((p, at)) = self.strikes(eye, dir, CHOP) else { return Vec::new() };
         let mut taken = Vec::new();
         let mut take = |q: u32, world: &World| {
             let p = world.particle(q);
-            let d = p.local(delta(p.pos, at));
-            if q != world.player && world.whole(q) && p.material != Material::Rock && outside(d, p.half) < CHOP {
+            if q != world.player && world.whole(q) && p.material != Material::Rock && p.out(at) < CHOP {
                 taken.push(q);
             }
         };
@@ -589,13 +743,15 @@ impl World {
         taken.sort_unstable();
         taken.dedup();
         let took = taken.iter().map(|&q| (self.particle(q).material, self.particle(q).mass)).collect();
+        // Where matter is taken away it stays split: before what is left is woken, as coarse as it holds together.
+        for &q in &taken {
+            self.pin(self.particle(q).node);
+        }
+        self.wake(p);
         for q in taken {
-            let node = self.particle(q).node;
-            if node != NONE {
-                self.pin(node);
-            }
             // Its neighbours keep what they held of it: woken, they would not bond again.
             self.lost += self.particle(q).heat;
+            self.lit -= self.particle(q).alight + self.particle(q).burnt;
             self.remove(q);
         }
         took
@@ -603,12 +759,8 @@ impl World {
 
     /** A push where the walker looks: what it strikes woken, and what is within a metre of where it strikes set moving along `dir`, by a blow. */
     pub fn push(&mut self, eye: Pos, dir: [f32; 3], speed: f32) -> bool {
-        let Some((p, t)) = self.ray(eye, dir, REACH) else { return false };
-        if !self.whole(p) {
-            return false;
-        }
-        self.wake(p, u32::MAX);
-        let at = moved(eye, dir.map(|d| d * t));
+        let Some((p, at)) = self.strikes(eye, dir, 0.0) else { return false };
+        self.wake(p);
         let mass: f32 = self.struck_by(at).iter().map(|&q| self.particle(q).mass).sum();
         self.blow(at, dir.map(|d| d * speed * mass));
         true
@@ -618,7 +770,7 @@ impl World {
     fn struck_by(&self, at: Pos) -> Vec<u32> {
         let near = |q: &u32| {
             let p = self.particle(*q);
-            *q != self.player && outside(p.local(delta(at, p.pos)), p.half) < 1.0
+            *q != self.player && p.out(at) < 1.0
         };
         self.awake.iter().copied().filter(near).collect()
     }
@@ -636,8 +788,8 @@ impl World {
             let easy = inverted(&self.inertia(q));
             let p = self.particle_mut(q);
             let share = impulse.map(|i| i * p.mass / mass);
-            let to = p.local(delta(at, p.pos));
-            let arm = [0, 1, 2].map(|k| to[k].clamp(-(p.half[k] - 1.0).max(0.0), (p.half[k] - 1.0).max(0.0)));
+            let to = p.to(at);
+            let arm = [0, 1, 2].map(|k| p.off[k] + to[k].clamp(-(p.half[k] - 1.0).max(0.0), (p.half[k] - 1.0).max(0.0)));
             let pull = cross(arm, p.local(share));
             p.vel = add(p.vel, share, 1.0 / p.mass);
             p.spin = add(p.spin, apply(&matrix(p.turn), apply(&easy, pull)), 1.0);
@@ -650,7 +802,7 @@ impl World {
         let (ta, tb) = (matrix(a.turn), matrix(b.turn));
         let solid = |p: &crate::Particle, x: V3, turn| Solid { x, turn, half: p.half.map(|h| h + 0.005), round: p.round };
         let mut points = Vec::new();
-        meet(solid(a, delta(a.pos, b.pos), &ta), solid(b, [0.0; 3], &tb), &mut points);
+        meet(solid(a, delta(a.middle(), b.middle()), &ta), solid(b, [0.0; 3], &tb), &mut points);
         !points.is_empty()
     }
 
@@ -659,16 +811,38 @@ impl World {
         self.nodes.get(self.particle(p).node as usize).is_some_and(|n| !n.piece.divisible())
     }
 
-    /** Wakes what moving matter struck, if fine; splits it, if coarse: what of it is struck then wakes. */
-    pub fn wake_struck(&mut self) {
-        for p in std::mem::take(&mut self.struck) {
-            if !self.particles.get(p as usize).is_some_and(|p| p.as_ref().is_some_and(|p| !p.awake)) {
-                continue;
+    /** Whether `p` is of a piece that splits. */
+    fn divisible(&self, p: u32) -> bool {
+        self.nodes.get(self.particle(p).node as usize).is_some_and(|n| n.piece.divisible())
+    }
+
+    /**
+     * After a step: wakes what moving matter struck, split first where
+     * it was struck, to its finest there, if coarse; and makes one
+     * particle again of awake parts that keep to each other (World::knit).
+     * `dt`: how long the step was.
+     */
+    pub fn recut(&mut self, dt: f32) {
+        // By node, each once: particles split and made one are others.
+        let struck = std::mem::take(&mut self.struck);
+        let asleep = |p: u32| self.particles.get(p as usize).is_some_and(|p| p.as_ref().is_some_and(|p| !p.awake));
+        let mut struck: Vec<(u32, Pos)> =
+            struck.into_iter().filter(|&(p, _)| asleep(p)).map(|(p, at)| (self.particle(p).node, at)).collect();
+        struck.sort_unstable();
+        struck.dedup_by_key(|s| s.0);
+        for (mut n, at) in struck {
+            // Of its parts, once split there, the one struck: the nearest, each time.
+            let far = |world: &World, n: u32| world.nodes[n as usize].particle.map_or(f32::MAX, |p| world.particle(p).out(at));
+            self.rend(n, at, 0.01, |_, _| true);
+            while let Some(children) = &self.nodes[n as usize].children {
+                n = *children.iter().min_by(|a, b| far(self, **a).total_cmp(&far(self, **b))).expect("parts");
             }
-            match self.nodes.get(self.particle(p).node as usize) {
-                Some(node) if node.piece.divisible() => self.split(self.particle(p).node),
-                _ => self.wake(p, u32::MAX),
+            if let Some(p) = self.nodes[n as usize].particle.filter(|&p| self.whole(p) && far(self, n) < 0.01) {
+                self.wake(p);
             }
+        }
+        if !self.finest {
+            self.knit(dt);
         }
     }
 }

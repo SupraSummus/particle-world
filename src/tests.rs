@@ -6,8 +6,10 @@
 //! as its first parts, a trunk and a crown; a post moved, merged far off
 //! and split again where it lay; a block that moves as worked out by hand,
 //! and split and merged in flight goes on as it went; a post struck hard
-//! that lies; heat kept, that goes as far through coarse matter as through
-//! fine, and a fire seen near and from far.
+//! that lies; what is held kept, heat that goes as far through coarse
+//! matter as through fine, and a fire seen near and from far; and, left
+//! out as it takes minutes, what a step costs as things of growing size
+//! are felled.
 
 use std::sync::Arc;
 
@@ -60,7 +62,7 @@ fn top(world: &World) -> [f64; 3] {
 fn run(world: &mut World, seconds: f32) {
     for _ in 0..(seconds * 60.0) as usize {
         world.step(1.0 / 60.0, 10);
-        world.wake_struck();
+        world.recut(1.0 / 60.0);
     }
 }
 
@@ -85,9 +87,8 @@ fn the_generators_matter_comes_back_the_same() {
 fn a_post_stands_and_once_cut_falls() {
     let mut world = post();
     let q = world.particles.iter().position(|p| p.as_ref().is_some_and(|p| thing(&world, p) == ID)).expect("the post");
-    world.wake(q as u32, u32::MAX);
-    let count = of_post(&world).len();
-    assert_eq!(world.awake.len(), 1 + count);
+    world.wake(q as u32);
+    assert_eq!((world.awake.len(), of_post(&world).len()), (2, 1), "woken, it is one particle");
     let before = top(&world);
     run(&mut world, 6.0);
     let after = top(&world);
@@ -191,36 +192,62 @@ fn a_pieces_parts_weigh_what_it_does() {
     weighed(&forest_at(&[at]));
 }
 
+/** Where the particles of the thing `id` lie, and of what they are, by their nodes' ways down. */
+fn lie(world: &World, id: u32) -> crate::Map<u64, (Material, [f64; 3])> {
+    let of = world.particles.iter().flatten().filter(|p| thing(world, p) == id);
+    of.map(|p| (world.nodes[p.node as usize].path, (p.material, metres(p.pos)))).collect()
+}
+
+/** How far the particles of `before` have gone at most, in `after`: those `of` holds of. */
+fn gone(
+    before: &crate::Map<u64, (Material, [f64; 3])>,
+    after: &crate::Map<u64, (Material, [f64; 3])>,
+    of: impl Fn(Material) -> bool,
+) -> f64 {
+    let moved = before.iter().filter(|(_, a)| of(a.0)).map(|(path, (_, a))| {
+        let (_, b) = after.get(path).expect("none of it broke off");
+        (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+    });
+    moved.fold(0.0, f64::max)
+}
+
+/**
+ * A tree woken, as its finest particles and as coarse as it holds
+ * together, a trunk and a crown: it stands as it was generated, and
+ * sleeps; seen again, its particles lie where they lay.
+ */
 #[test]
 fn a_tree_woken_stands_as_it_was_generated() {
     let (_, at) = crate::forest::world(1);
     let tree = crate::forest::forest(1).nearest(at[0], at[2]).expect("a tree");
-    let mut world = forest_at(&[at, [tree.base[0], tree.base[1] + 2.0, tree.base[2]]]);
-    let wood = world.particles.iter().position(|p| p.as_ref().is_some_and(|p| thing(&world, p) == tree.id)).expect("its wood");
-    world.wake(wood as u32, u32::MAX);
-    let of_tree = |world: &World| -> Vec<(Material, [f64; 3])> {
-        let of = world.particles.iter().flatten().filter(|p| thing(world, p) == tree.id);
-        of.map(|p| (p.material, metres(p.pos))).collect()
-    };
-    let before = of_tree(&world);
-    assert!(before.len() > 1000, "all of it woken: {}", before.len());
-    // Settling, it sways a while.
-    run(&mut world, 16.0);
-    let after = of_tree(&world);
-    assert_eq!(before.len(), after.len(), "none of it broke off");
-    let moved = |m: Material| {
-        let moved = before.iter().zip(&after).filter(|(a, _)| a.0 == m);
-        moved.map(|((_, a), (_, b))| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max)
-    };
-    // Born with its bonds at rest, it sags under its weight once woken: a
-    // little; a clump of leaves at its crown's edge, held by an edge, hangs.
-    eprintln!("a tree woken: its wood moved {:.4} m at most, its leaves {:.4}", moved(Material::Wood), moved(Material::Leaves));
-    assert!(moved(Material::Wood) < 0.05, "its trunk stands: {:.3} m", moved(Material::Wood));
-    assert!(moved(Material::Leaves) < 1.0, "its leaves hang: {:.3} m", moved(Material::Leaves));
-    assert_eq!(world.awake.len(), 1, "and it sleeps again");
-    // Woken again, its hanging leaves too: one asleep would be fixed, holding it up.
-    world.wake(wood as u32, u32::MAX);
-    assert_eq!(world.awake.len(), 1 + after.len(), "all of it wakes again");
+    let eyes = [at, [tree.base[0], tree.base[1] + 2.0, tree.base[2]]];
+    for finest in [true, false] {
+        let mut world = forest_at(&eyes);
+        world.finest = finest;
+        let wood = |world: &World| those(world, |p| thing(world, p) == tree.id && p.material == Material::Wood)[0];
+        let before = lie(&world, tree.id);
+        assert!(before.len() > 1000, "all of it seen: {}", before.len());
+        world.wake(wood(&world));
+        let woken = world.awake.len() - 1;
+        assert!(if finest { woken == before.len() } else { woken * 10 < before.len() }, "all of it woken: {woken} particles");
+        // Settling, it sways a while.
+        run(&mut world, 16.0);
+        assert_eq!(world.awake.len(), 1, "and it sleeps again");
+        while world.refine(eyes[1], usize::MAX) > 0 {}
+        let after = lie(&world, tree.id);
+        assert_eq!(before.len(), after.len(), "none of it broke off");
+        let (trunk, leaves) = (gone(&before, &after, |m| m == Material::Wood), gone(&before, &after, |m| m == Material::Leaves));
+        // Born with its bonds at rest, it sags under its weight once woken: a
+        // little; a clump of leaves at its crown's edge, held by an edge, hangs.
+        eprintln!("a tree woken as {woken} particles: its wood moved {trunk:.4} m at most, its leaves {leaves:.4}");
+        assert!(trunk < 0.05, "its trunk stands: {trunk:.3} m");
+        assert!(leaves < 1.0, "its leaves hang: {leaves:.3} m");
+        // Woken again, its hanging leaves too: one asleep would be fixed, holding it up. (As fewer
+        // particles, clumps that hung by an edge came off: those are of it no longer.)
+        world.wake(wood(&world));
+        let awake = world.particles.iter().flatten().filter(|p| thing(&world, p) == tree.id && p.awake).count();
+        assert!(if finest { awake == after.len() } else { awake > 0 }, "all of it wakes again: {awake} of {}", after.len());
+    }
 }
 
 #[test]
@@ -247,7 +274,7 @@ fn a_tree_falls_the_same_on_one_thread_as_on_several() {
         all
     };
     let one = fallen(1);
-    assert!(one.len() > 1000, "it moves: {}", one.len());
+    assert!(one.len() > 10, "it moves: {}", one.len());
     assert!(one == fallen(4), "the same bit for bit");
 }
 
@@ -268,22 +295,26 @@ fn the_valleys_parts_weigh_what_it_does() {
     weighed(&valley_at(&[at]));
 }
 
-/** Wakes the thing `id` in `world`, all of it, and checks it stands as it was, then sleeps. */
-fn stands(mut world: World, id: u32, most: f64) {
-    let p = world.particles.iter().position(|p| p.as_ref().is_some_and(|p| thing(&world, p) == id)).expect("the thing");
-    world.wake(p as u32, u32::MAX);
-    let of = |world: &World| -> Vec<[f64; 3]> {
-        world.particles.iter().flatten().filter(|p| thing(world, p) == id).map(|p| metres(p.pos)).collect()
-    };
-    let before = of(&world);
-    assert!(before.len() > 1000, "all of it woken: {}", before.len());
-    run(&mut world, 8.0);
-    let after = of(&world);
-    assert_eq!(before.len(), after.len(), "none of it broke off");
-    let moved = before.iter().zip(&after).map(|(a, b)| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max);
-    eprintln!("a thing woken, {} particles, {} bonds: moved {moved:.4} m at most", before.len(), world.bond_count());
-    assert!(moved < most, "it stands: moved {moved:.3} m");
-    assert_eq!(world.awake.len(), 1, "and sleeps again");
+/**
+ * Wakes the thing `id` in the valley seen from `eye`, all of it, as its
+ * finest particles and as coarse as it holds together, and checks it
+ * stands as it was, within `most` as its finest, then sleeps.
+ */
+fn stands(eye: [f64; 3], id: u32, most: f64) {
+    for finest in [true, false] {
+        let mut world = valley_at(&[eye]);
+        world.finest = finest;
+        let before = lie(&world, id);
+        assert!(before.len() > 1000, "all of it seen: {}", before.len());
+        world.wake(those(&world, |p| thing(&world, p) == id)[0]);
+        let (woken, bonds) = (world.awake.len() - 1, world.bond_count());
+        run(&mut world, 8.0);
+        assert_eq!(world.awake.len(), 1, "and sleeps again");
+        while world.refine(eye, usize::MAX) > 0 {}
+        let moved = gone(&before, &lie(&world, id), |_| true);
+        eprintln!("a thing woken, {} particles, as {woken}, {bonds} bonds: moved {moved:.4} m at most", before.len());
+        assert!(moved < most, "it stands: moved {moved:.3} m");
+    }
 }
 
 #[test]
@@ -292,7 +323,7 @@ fn a_house_woken_stands_as_it_was_built() {
     let house = valley.houses.iter().find(|h| h.wall > 5.0 && h.tower.is_none()).expect("a house of two storeys");
     let [x, y, z] = house.frame.origin;
     // Its floor and roof sag by centimetres: groups take a bond to be no stiffer than an iteration does (README.md).
-    stands(valley_at(&[[x, y + 2.0, z]]), house.id, 0.06);
+    stands([x, y + 2.0, z], house.id, 0.06);
 }
 
 #[test]
@@ -300,7 +331,7 @@ fn the_bridge_woken_stands_as_it_was_built() {
     let valley = crate::valley::Valley::new(1);
     let [x, y, z] = valley.bridge.frame.origin;
     // Its middle too, many bonds from its ends: groups carry it (sim/coarse.rs), sagging.
-    stands(valley_at(&[[x, y + 2.0, z]]), valley.bridge.id, 0.09);
+    stands([x, y + 2.0, z], valley.bridge.id, 0.09);
 }
 
 /**
@@ -312,7 +343,8 @@ fn a_posts_bonds_carry_what_stands_on_them() {
     for substeps in [5, 10, 20] {
         let mut world = post();
         let q = world.particles.iter().position(|p| p.as_ref().is_some_and(|p| thing(&world, p) == ID)).expect("the post");
-        world.wake(q as u32, u32::MAX);
+        world.finest = true;
+        world.wake(q as u32);
         for _ in 0..50 {
             world.step(1.0 / 60.0, substeps);
         }
@@ -340,7 +372,7 @@ fn those(world: &World, of: impl Fn(&crate::Particle) -> bool) -> Vec<u32> {
 
 /**
  * A world of `root`, seen from afar, the thing at STANDS in it one
- * particle, of `material`: woken, split no deeper under it than `parts`.
+ * particle, of `material`: split no deeper under it than `parts`, asleep.
  */
 fn seen_from_afar(root: Arc<dyn Piece>, material: Material, parts: u32) -> World {
     let mut world = World::new(root, [STANDS[0], STANDS[1] + 2.0, STANDS[2] - 10.0]);
@@ -352,8 +384,20 @@ fn seen_from_afar(root: Arc<dyn Piece>, material: Material, parts: u32) -> World
         world.split(n);
         n = world.nodes[n as usize].children.as_ref().expect("split")[0];
     }
-    let depth = world.depth(n);
-    world.wake(world.nodes[n as usize].particle.expect("the thing"), depth.saturating_add(parts));
+    let (depth, mut nodes) = (world.depth(n).saturating_add(parts), vec![n]);
+    while let Some(n) = nodes.pop() {
+        if world.depth(n) < depth && world.nodes[n as usize].piece.divisible() {
+            world.split(n);
+            nodes.extend(world.nodes[n as usize].children.clone().expect("split"));
+        }
+    }
+    world
+}
+
+/** Wakes the thing at STANDS in `world`: as its finest particles, if `finest`, and kept so; else as coarse as it holds together. */
+fn woken(mut world: World, finest: bool) -> World {
+    world.finest = finest;
+    world.wake(those(&world, |p| thing(&world, p) == TREE)[0]);
     world
 }
 
@@ -368,25 +412,43 @@ fn free(world: &mut World) {
     }
 }
 
-/** Woken as a trunk and a crown, two particles, a tree struck falls over the way it was struck, lies on its crown, and sleeps. */
+/**
+ * Woken as a trunk and a crown, two particles, a tree struck falls over
+ * the way it was struck, lies on its crown, and sleeps. Its crown, a box
+ * mostly empty, is split where it meets the ground, and its trunk where
+ * it meets its leaves: its top lies within three metres of the way it was
+ * struck, for one; and within a minute its trunk sleeps, and all but a
+ * few of its leaves, where all of it slept within twenty seconds.
+ */
 #[test]
 fn a_tree_falls_as_a_trunk_and_a_crown() {
     let tree = Tree { roots: 0.0, ..Tree::new(TREE, STANDS, 12.0, 0.4, 2.6, 7) };
-    let mut world = seen_from_afar(whole(Arc::new(Rolling::new(1, 0.0)), Trees::Listed(vec![tree])), Material::Leaves, 1);
+    let mut world = woken(seen_from_afar(whole(Arc::new(Rolling::new(1, 0.0)), Trees::Listed(vec![tree])), Material::Leaves, 1), false);
     assert_eq!(world.awake.len(), 1 + 2);
     free(&mut world);
-    let trunk = those(&world, |p| p.material == Material::Wood)[0];
     world.blow(fixed([STANDS[0], STANDS[1] + 8.0, STANDS[2]]), [9000.0, 0.0, 0.0]);
     run(&mut world, 20.0);
-    // Its top: the end of its trunk that was up.
-    let particle = world.particle(trunk);
-    let top = metres(moved(particle.pos, apply(&matrix(particle.turn), [0.0, particle.half[1], 0.0])));
+    // Its top: the end of its trunk that was up, of its wood's ends the one farthest along.
+    let ends = those(&world, |p| p.material == Material::Wood).into_iter().flat_map(|p| {
+        let particle = world.particle(p);
+        [-1.0, 1.0].map(|up| metres(moved(particle.pos, apply(&matrix(particle.turn), [0.0, up * particle.half[1], 0.0]))))
+    });
+    let top = ends.max_by(|a, b| a[0].total_cmp(&b[0])).expect("its trunk");
     let [along, up, across] = [0, 1, 2].map(|k| top[k] - STANDS[k]);
+    eprintln!(
+        "a tree fallen as a trunk and a crown: its top {along:.2} m along, {up:.2} up, {across:.2} across; {} particles",
+        those(&world, |p| thing(&world, p) == TREE).len()
+    );
     assert!(
-        along > 8.0 && up > 1.0 && up < 5.0 && across.abs() < 1.0,
+        along > 8.0 && up > 1.0 && up < 5.0 && across.abs() < 4.0,
         "it fell over: its top {along:.2} m along, {up:.2} up, {across:.2} across"
     );
-    assert_eq!(world.awake.len(), 1, "and sleeps");
+    // Its leaves, as fine where they lie on the ground as they are, tremble a while, and a few on.
+    run(&mut world, 40.0);
+    let (awake, all) = (world.awake.len() - 1, those(&world, |p| thing(&world, p) == TREE).len());
+    let wood = world.awake.iter().filter(|&&p| world.particle(p).material == Material::Wood).count();
+    eprintln!("after a minute {awake} of its {all} particles are awake, {wood} of them wood");
+    assert!(wood == 0 && awake * 20 < all, "and sleeps, but for a few leaves: {awake} awake of {all}, {wood} of them wood");
 }
 
 /**
@@ -395,70 +457,77 @@ fn a_tree_falls_as_a_trunk_and_a_crown() {
  * back till it is split again: its particles lie where they lay, and far
  * off it is fewer particles, as heavy, its centre of mass where it was.
  * Swayed, it is one particle again; fallen, as few as what broke lets it be.
+ * As its finest particles, and as coarse as it holds together.
  */
 #[test]
 fn moved_matter_merged_and_split_again_lies_where_it_lay() {
-    let post = Tree { roots: 0.0, ..Tree::new(TREE, STANDS, 4.0, 0.45, 0.0, 7) };
-    let (near, far) = ([STANDS[0] + 3.0, STANDS[1] + 1.7, STANDS[2]], [BASE + 700.0, BASE + 50.0, BASE]);
-    let mut world = World::new(whole(Arc::new(Rolling::new(1, 0.0)), Trees::Listed(vec![post])), near);
-    world.flying = true;
-    while world.refine(near, usize::MAX) > 0 {}
-    // Its particles: the wood there is, as far off it is of the square it stands in.
-    let its = |world: &World| those(world, |p| p.material == Material::Wood);
-    let sleeps = |world: &mut World| {
-        for _ in 0..20 * 60 {
-            world.step(1.0 / 60.0, 10);
-            if world.awake.len() == 1 {
-                break;
-            }
-        }
-        assert_eq!(world.awake.len(), 1, "it sleeps");
-    };
-    // Where each lies, by its node's way down; how heavy all are, and where their centre of mass is.
-    let lay = |world: &World| -> (crate::Map<u64, crate::Pos>, f64, [f64; 3]) {
-        let all = its(world).into_iter().map(|p| world.particle(p));
-        let all: Vec<_> = all.map(|p| (world.nodes[p.node as usize].path, p.pos, world.nodes[p.node as usize].matter.mass)).collect();
-        let mass: f64 = all.iter().map(|a| a.2).sum();
-        let centre = [0, 1, 2].map(|k| all.iter().map(|a| metres(a.1)[k] * a.2).sum::<f64>() / mass);
-        (all.iter().map(|a| (a.0, a.1)).collect(), mass, centre)
-    };
-    // The eye away and back: how many particles it was far off, and how far its particles lie from where they lay.
-    let away_and_back = |world: &mut World, what: &str| -> usize {
-        let (before, mass, centre) = lay(world);
-        while world.refine(far, usize::MAX) > 0 {}
-        let (few, far_mass, far_centre) = lay(world);
-        let off = (0..3).map(|k| (far_centre[k] - centre[k]).powi(2)).sum::<f64>().sqrt();
-        // What is left split far off is what broke.
-        let split = world.nodes.iter().filter(|n| n.matter.thing == TREE && n.children.is_some());
-        assert!(split.clone().all(|n| n.pinned), "all of it not broken is merged");
-        let broken = split.count();
+    for finest in [true, false] {
+        let post = Tree { roots: 0.0, ..Tree::new(TREE, STANDS, 4.0, 0.45, 0.0, 7) };
+        let (near, far) = ([STANDS[0] + 3.0, STANDS[1] + 1.7, STANDS[2]], [BASE + 700.0, BASE + 50.0, BASE]);
+        let mut world = World::new(whole(Arc::new(Rolling::new(1, 0.0)), Trees::Listed(vec![post])), near);
+        (world.flying, world.finest) = (true, finest);
         while world.refine(near, usize::MAX) > 0 {}
-        let (after, ..) = lay(world);
-        assert_eq!(after.len(), before.len(), "it is split again");
-        let moved = before.iter().map(|(path, was)| f64::from(crate::turn::length(delta(after[path], *was)))).fold(0.0, f64::max);
-        eprint!("{what}: {} particles, far off {} ({broken} nodes broken); ", before.len(), few.len());
-        eprintln!(
-            "as heavy within {:.0e}, its centre of mass {off:.4} m off; back, they lie within {moved:.4} m of where they lay",
-            (far_mass / mass - 1.0).abs()
-        );
-        assert!((far_mass / mass - 1.0).abs() < 1e-9 && off < 0.01, "as heavy, and where it was");
-        assert!(moved < crate::lod::TOGETHER, "they lie where they lay: {moved:.4} m off");
-        assert_eq!(world.awake.len(), 1, "and sleep on");
-        few.len()
-    };
-    world.wake(its(&world)[0], u32::MAX);
-    sleeps(&mut world);
-    assert_eq!(away_and_back(&mut world, "swayed"), 1, "one particle again");
-    // Freed from the ground and struck, it topples.
-    world.wake(its(&world)[0], u32::MAX);
-    assert_eq!(world.awake.len(), 1 + its(&world).len(), "all of it wakes again");
-    free(&mut world);
-    world.blow(fixed([STANDS[0], STANDS[1] + 3.0, STANDS[2]]), [2500.0, 0.0, 0.0]);
-    sleeps(&mut world);
-    let top = its(&world).iter().map(|&p| metres(world.particle(p).pos)[1]).fold(f64::MIN, f64::max);
-    assert!(top < STANDS[1] + 1.5, "it fell: its top {:.2} m up", top - STANDS[1]);
-    let all = its(&world).len();
-    assert!(away_and_back(&mut world, "fallen") * 2 < all, "fewer particles far off");
+        // Its particles: the wood there is, as far off it is of the square it stands in.
+        let its = |world: &World| those(world, |p| p.material == Material::Wood);
+        // Till it sleeps; then seen again, as fine as the eye has it.
+        let sleeps = |world: &mut World| {
+            for _ in 0..20 * 60 {
+                world.step(1.0 / 60.0, 10);
+                world.recut(1.0 / 60.0);
+                if world.awake.len() == 1 {
+                    break;
+                }
+            }
+            assert_eq!(world.awake.len(), 1, "it sleeps");
+            while world.refine(near, usize::MAX) > 0 {}
+        };
+        // Where each lies, by its node's way down; how heavy all are, and where their centre of mass is.
+        let lay = |world: &World| -> (crate::Map<u64, crate::Pos>, f64, [f64; 3]) {
+            let all = its(world).into_iter().map(|p| world.particle(p));
+            let all: Vec<_> = all.map(|p| (world.nodes[p.node as usize].path, p.pos, world.nodes[p.node as usize].matter.mass)).collect();
+            let mass: f64 = all.iter().map(|a| a.2).sum();
+            let centre = [0, 1, 2].map(|k| all.iter().map(|a| metres(a.1)[k] * a.2).sum::<f64>() / mass);
+            (all.iter().map(|a| (a.0, a.1)).collect(), mass, centre)
+        };
+        // The eye away and back: how many particles it was far off, and how far its particles lie from where they lay.
+        let away_and_back = |world: &mut World, what: &str| -> usize {
+            let (before, mass, centre) = lay(world);
+            while world.refine(far, usize::MAX) > 0 {}
+            let (few, far_mass, far_centre) = lay(world);
+            let off = (0..3).map(|k| (far_centre[k] - centre[k]).powi(2)).sum::<f64>().sqrt();
+            // What is left split far off is what broke.
+            let split = world.nodes.iter().filter(|n| n.matter.thing == TREE && n.children.is_some());
+            assert!(split.clone().all(|n| n.pinned), "all of it not broken is merged");
+            let broken = split.count();
+            while world.refine(near, usize::MAX) > 0 {}
+            let (after, ..) = lay(world);
+            assert_eq!(after.len(), before.len(), "it is split again");
+            let moved = before.iter().map(|(path, was)| f64::from(crate::turn::length(delta(after[path], *was)))).fold(0.0, f64::max);
+            eprint!("{what}: {} particles, far off {} ({broken} nodes broken); ", before.len(), few.len());
+            eprintln!(
+                "as heavy within {:.0e}, its centre of mass {off:.4} m off; back, they lie within {moved:.4} m of where they lay",
+                (far_mass / mass - 1.0).abs()
+            );
+            assert!((far_mass / mass - 1.0).abs() < 1e-9 && off < 0.01, "as heavy, and where it was");
+            assert!(moved < crate::lod::TOGETHER, "they lie where they lay: {moved:.4} m off");
+            assert_eq!(world.awake.len(), 1, "and sleep on");
+            few.len()
+        };
+        world.wake(its(&world)[0]);
+        eprint!("woken as {} particles, ", world.awake.len() - 1);
+        sleeps(&mut world);
+        assert_eq!(away_and_back(&mut world, "swayed"), 1, "one particle again");
+        // Freed from the ground and struck, it topples.
+        world.wake(its(&world)[0]);
+        assert!(its(&world).iter().all(|&p| world.particle(p).awake), "all of it wakes again");
+        free(&mut world);
+        world.blow(fixed([STANDS[0], STANDS[1] + 3.0, STANDS[2]]), [2500.0, 0.0, 0.0]);
+        sleeps(&mut world);
+        let top = its(&world).iter().map(|&p| metres(world.particle(p).pos)[1]).fold(f64::MIN, f64::max);
+        assert!(top < STANDS[1] + 1.5, "it fell: its top {:.2} m up", top - STANDS[1]);
+        let all = its(&world).len();
+        assert!(away_and_back(&mut world, "fallen") * 2 < all, "fewer particles far off");
+    }
 }
 
 /** A block of wood on flat ground at STANDS, so many sites wide, high and deep: one thing, held together where its sites touch, and to nothing else. */
@@ -507,7 +576,7 @@ type Kick = [[f64; 3]; 3];
 fn kicked(block: Block, fine: bool, [along, turning, about]: Kick, seconds: f64) -> Vec<[[f64; 3]; 2]> {
     let ground = crate::ground::layer(Arc::new(Rolling::new(1, 0.0)), crate::ground::Layer::Ground);
     let root = Many(ground.into_iter().chain(Region::root(Arc::new(block))).collect());
-    let mut world = seen_from_afar(Arc::new(root), Material::Wood, if fine { u32::MAX } else { 0 });
+    let mut world = woken(seen_from_afar(Arc::new(root), Material::Wood, 0), fine);
     let its = those(&world, |p| thing(&world, p) == TREE);
     let high = block.0[1] as f64 * FINEST;
     // A point of it, carried by a particle that holds it, in its frame.
@@ -631,7 +700,7 @@ fn a_block_moves_as_it_should() {
 fn moving_matter_split_and_merged_goes_on_as_it_went() {
     let ground = crate::ground::layer(Arc::new(Rolling::new(1, 0.0)), crate::ground::Layer::Ground);
     let root = Many(ground.into_iter().chain(Region::root(Arc::new(Block([3, 12, 3])))).collect());
-    let mut world = seen_from_afar(Arc::new(root), Material::Wood, 0);
+    let mut world = woken(seen_from_afar(Arc::new(root), Material::Wood, 0), false);
     let moving = |world: &World| -> Vec<u32> { world.awake.iter().copied().filter(|&p| p != world.player).collect() };
     let block = moving(&world)[0];
     (world.particle_mut(block).vel, world.particle_mut(block).spin) = ([1.0, 9.0, 0.5], [0.3, 0.2, -2.0]);
@@ -643,10 +712,10 @@ fn moving_matter_split_and_merged_goes_on_as_it_went() {
     };
     // How far `b` is off `a`, of how large `a` is.
     let off = |a: [f32; 3], b: [f32; 3]| crate::turn::length(sub(a, b)) / crate::turn::length(a);
-    let (near, far) = ([STANDS[0] + 3.0, STANDS[1] + 1.7, STANDS[2]], [BASE + 700.0, BASE + 50.0, BASE]);
     run(&mut world, 0.2);
     let whole = goes(&world);
-    while world.refine(near, usize::MAX) > 0 {}
+    let (node, at) = (world.particle(moving(&world)[0]).node, world.particle(moving(&world)[0]).pos);
+    world.rend(node, at, f32::MAX, |_, _| true);
     let split = goes(&world);
     assert!(whole.0 == 1 && split.0 > 100, "split in flight: {} particles of {}", split.0, whole.0);
     let (momentum, turning, energy) = (off(whole.1, split.1), off(whole.2, split.2), (split.3 / whole.3 - 1.0).abs());
@@ -655,11 +724,15 @@ fn moving_matter_split_and_merged_goes_on_as_it_went() {
         split.0
     );
     assert!(momentum < 1e-4 && turning < 1e-4 && energy < 1e-4, "split, it goes on as it went");
+    // Asked to be so fine, it stays so a while: then its parts, keeping to each other, are one again.
     run(&mut world, 0.2);
     let flown = goes(&world);
-    while world.refine(far, usize::MAX) > 0 {}
+    assert_eq!(flown.0, split.0, "it stays split");
+    world.now += 1.0;
+    world.knit(1.0 / 60.0);
     let merged = goes(&world);
-    assert_eq!(merged.0, 1, "merged in flight");
+    eprintln!("merged in flight: {} particles", merged.0);
+    assert!(merged.0 < 4, "merged in flight");
     let (momentum, turning, energy) = (off(flown.1, merged.1), off(flown.2, merged.2), merged.3 / flown.3 - 1.0);
     eprintln!("merged in flight: momentum off by {momentum:.1e}, angular momentum {turning:.1e}, energy {energy:.1e}");
     // Its parts' motion past each other, bonds giving, is lost: no more.
@@ -673,35 +746,29 @@ fn motion(world: &World, p: u32) -> f32 {
     (particle.mass * dot(particle.vel, particle.vel) + dot(particle.spin, own)) / 2.0
 }
 
-/** The energy of what is awake, J: of its motion, and of its height over the ground. */
-fn energy(world: &World) -> f64 {
-    let moving = world.awake.iter().filter(|&&p| p != world.player);
-    moving
-        .map(|&p| f64::from(motion(world, p)) + f64::from(world.particle(p).mass) * 9.81 * (metres(world.particle(p).pos)[1] - STANDS[1]))
-        .sum()
-}
-
 /**
  * A post struck hard at its top: it falls and lies, most of its bonds whole, and no
  * energy is made. It flew apart, its pieces at 50 m/s (README.md).
+ * It stood 4 m high, and lies no higher than 2: on ground split to its
+ * finest where it was struck, and woken, a piece of it lies on the rest.
  */
 #[test]
 fn a_post_struck_hard_lies_and_makes_no_energy() {
     let ground = crate::ground::layer(Arc::new(Rolling::new(1, 0.0)), crate::ground::Layer::Ground);
     let root = Many(ground.into_iter().chain(Region::root(Arc::new(Block([4, 16, 4])))).collect());
-    let mut world = seen_from_afar(Arc::new(root), Material::Wood, u32::MAX);
+    let mut world = woken(seen_from_afar(Arc::new(root), Material::Wood, u32::MAX), true);
     let its = those(&world, |p| thing(&world, p) == TREE);
     for &p in &its {
         if metres(world.particle(p).pos)[1] > STANDS[1] + 2.5 {
             world.particle_mut(p).vel = [10.0, 0.0, 0.0];
         }
     }
-    let (bonds, struck) = (world.bond_count(), energy(&world));
+    let (bonds, struck) = (world.bond_count(), energy_of(&world, TREE, STANDS[1]));
     let (mut most, mut fastest) = (struck, 0.0f32);
     for _ in 0..4 * 60 {
         world.step(1.0 / 60.0, 10);
-        world.wake_struck();
-        most = most.max(energy(&world));
+        world.recut(1.0 / 60.0);
+        most = most.max(energy_of(&world, TREE, STANDS[1]));
         fastest = its.iter().map(|&p| crate::turn::length(world.particle(p).vel)).fold(fastest, f32::max);
     }
     let high = its.iter().map(|&p| metres(world.particle(p).pos)[1] - STANDS[1]).fold(f64::MIN, f64::max);
@@ -709,7 +776,7 @@ fn a_post_struck_hard_lies_and_makes_no_energy() {
     let broken = bonds.saturating_sub(world.bond_count());
     eprint!("struck, {struck:.0} J: at most {most:.0} J, its fastest {fastest:.1} m/s; {broken} of {bonds} bonds broken; ");
     eprintln!("it lies from {low:.3} m up to {high:.3}");
-    assert!(high < 1.5 && low > 0.1, "it lies on the ground: from {low:.3} m up to {high:.3}");
+    assert!(high < 2.0 && low > 0.1, "it lies on the ground: from {low:.3} m up to {high:.3}");
     assert!(most < struck * 1.1 && fastest < 20.0, "no energy is made: {most:.0} J of {struck:.0}, {fastest:.1} m/s");
     assert!(broken * 4 < bonds, "most of its bonds hold: {broken} of {bonds} broken");
 }
@@ -719,34 +786,78 @@ fn held(world: &World) -> i64 {
     world.particles.iter().flatten().map(|p| p.heat).sum()
 }
 
-/** Heat is kept: what there is in matter is what was made, less what was lost, to the unit; burning, passed on, split and merged. */
+/** All the matter alight and burnt out, in grams. */
+fn passed(world: &World) -> i64 {
+    world.particles.iter().flatten().map(|p| p.alight + p.burnt).sum()
+}
+
+/** Where the middle of all the matter alight and burnt out is, m. */
+fn fire(world: &World) -> [f64; 3] {
+    let all = world.particles.iter().flatten().filter(|p| p.alight + p.burnt > 0);
+    let sum = all.fold([0.0; 3], |sum, p| {
+        let at = metres(moved(p.pos, apply(&matrix(p.turn), p.fire)));
+        [0, 1, 2].map(|k| sum[k] + at[k] * (p.alight + p.burnt) as f64)
+    });
+    sum.map(|s| s / passed(world) as f64)
+}
+
+/**
+ * What a particle holds is kept, to the unit: the heat in matter is what
+ * was made, less what was lost; the matter alight and burnt out is what
+ * was set alight; burning, passed on, split and merged. And a fire merged
+ * goes on, and split again is where it was.
+ */
 #[test]
-fn heat_is_kept_and_a_nodes_is_its_parts() {
+fn what_is_held_is_kept_and_a_nodes_is_its_parts() {
     let mut world = post();
-    let kept = |world: &World, when: &str| assert_eq!(held(world), world.made - world.lost, "heat is kept, {when}");
+    let kept = |world: &World, when: &str| {
+        assert_eq!(held(world), world.made - world.lost, "heat is kept, {when}");
+        assert_eq!(passed(world), world.lit, "what is alight and burnt out is kept, {when}");
+    };
     let wood = those(&world, |p| thing(&world, p) == ID && metres(p.pos)[1] > BASE + 1.0)[0];
-    assert!(world.kindle(wood));
-    let (set, weighed) = (world.made, world.nodes[0].matter.mass);
+    assert!(world.kindle(wood, world.particle(wood).pos));
+    let weighed = world.nodes[0].matter.mass;
     for _ in 0..20 * 60 {
         world.warm(1.0 / 60.0);
         kept(&world, "passed on");
     }
-    let warm = world.particles.iter().flatten().filter(|p| p.heat != 0).count();
+    let (warm, alight) = (
+        world.particles.iter().flatten().filter(|p| p.heat != 0).count(),
+        world.particles.iter().flatten().filter(|p| p.alight > 0).count(),
+    );
     let burnt = weighed - world.nodes[0].matter.mass;
     eprintln!(
-        "a post set on fire, 20 s: {warm} particles hold heat, {burnt:.1} kg burnt, {:.0} MJ made, {:.2} lost",
-        (world.made - set) as f64 / 1e9,
+        "a post set on fire, 20 s: {warm} particles hold heat, {alight} are alight, {:.1} kg set alight, {burnt:.1} kg gone, {:.0} MJ made, {:.2} lost",
+        world.lit as f64 / 1e3,
+        world.made as f64 / 1e9,
         world.lost as f64 / 1e9
     );
-    assert!(warm > 50 && burnt > 1.0 && world.lost > 0, "it burns, and heat goes on");
-    let before = held(&world);
-    while world.refine([-1e5; 3], usize::MAX) > 0 {}
-    assert!(world.count() < 100, "merged");
-    assert_eq!(held(&world), before, "merged, a node's heat is its parts'");
+    assert!(warm > 50 && alight > 10 && burnt > 1.0 && world.lost > 0, "it burns, and heat goes on");
+    // Seen from so far that it is one particle with the square it stands in: of wood still, as the post is all that stands there.
+    let (heat, lit, at) = (held(&world), passed(&world), fire(&world));
+    while world.refine([BASE + 700.0, BASE + 50.0, BASE], usize::MAX) > 0 {}
+    assert_eq!(world.particles.iter().flatten().filter(|p| p.alight > 0).count(), 1, "merged");
+    assert_eq!((held(&world), passed(&world)), (heat, lit), "merged, a node's is its parts'");
     assert!((weighed - burnt - world.nodes[0].matter.mass).abs() < 1e-6 * burnt, "and it is as much lighter");
+    let far = fire(&world);
+    // Merged, it burns on: as fast, about, as its parts would have.
+    for _ in 0..5 * 60 {
+        world.warm(1.0 / 60.0);
+    }
+    let on = (world.lit - lit) as f64 / 1e3;
+    kept(&world, "merged, burning on");
+    let (heat, lit, merged) = (held(&world), passed(&world), fire(&world));
     while world.refine(EYE, usize::MAX) > 0 {}
-    assert_eq!(held(&world), before, "and split again");
+    assert_eq!((held(&world), passed(&world)), (heat, lit), "and split again");
     kept(&world, "split and merged");
+    let off = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+    let alight = world.particles.iter().flatten().filter(|p| p.alight > 0).count();
+    eprintln!(
+        "merged, the middle of what has passed {:.3} m off; {on:.1} kg more set alight in 5 s; split again, {:.3} m off where it was merged, {alight} particles alight",
+        off(at, far),
+        off(merged, fire(&world))
+    );
+    assert!(off(at, far) < 0.01 && off(merged, fire(&world)) < 0.25 && on > 1.0, "a fire merged goes on, and split is where it was");
 }
 
 /**
@@ -798,42 +909,235 @@ fn heat_goes_as_far_through_coarse_matter_as_through_fine() {
 /**
  * A fire set in a wood, seen near and seen from far: the forest's tree
  * nearest where one stands, kindled where it is struck a metre up, the
- * eye by it, 150 m off, and 700. How much has burnt, and how far from the
- * tree's foot the farthest ash lies, after as long. They do not agree,
- * and are not made to (README.md). Checked: seen by it, the fire spreads
- * from the site lit to a hundred times as much; and heat is kept.
+ * eye by it, 150 m off, and 700. How much has gone up in smoke after as
+ * long, how much is alight, in how many particles; how many hold heat or
+ * fire, and what a step of it costs. As much is lit whatever the level,
+ * and fire goes as fast through matter coarse as fine; where a wood is
+ * and is not is the generator's to say, and coarse it says less
+ * (README.md). Checked: seen from far, about as much has burnt after as
+ * long as seen by it, within twice; and what is held is kept.
  */
 #[test]
 fn a_fire_set_in_a_wood_burns_seen_near_and_from_far() {
     let (_, at) = crate::forest::world(1);
     let tree = crate::forest::forest(1).nearest(at[0], at[2]).expect("a tree");
     let [x, y, z] = tree.base;
+    let mut gone = Vec::new();
     for (seen, eye) in [("by it", [x, y + 2.0, z]), ("150 m off", [x + 150.0, y + 20.0, z]), ("700 m off", [x + 700.0, y + 50.0, z])] {
         let mut world = forest_at(&[eye]);
         let struck = fixed([x, y + 1.0, z]);
-        let burns = those(&world, |p| p.material.props().kindles.is_finite());
-        let far = |world: &World, p: u32| f64::from(outside(delta(struck, world.particle(p).pos), world.particle(p).half));
+        let burns = those(&world, |p| p.material.props().burns > 0.0);
+        let far = |world: &World, p: u32| f64::from(world.particle(p).out(struck));
         let lit = *burns.iter().min_by(|&&a, &&b| far(&world, a).total_cmp(&far(&world, b))).expect("what burns");
         let (weighed, set) = (world.nodes[0].matter.mass, f64::from(world.particle(lit).mass));
-        world.kindle(lit);
+        world.kindle(lit, struck);
+        let (mut spent, mut most) = (0.0, 0);
         for step in 1..=600 {
+            let start = std::time::Instant::now();
             world.warm(1.0);
+            spent += start.elapsed().as_secs_f64();
+            most = most.max(world.hot.len());
             if [60, 180, 600].contains(&step) {
-                let ash = those(&world, |p| p.material == Material::Ash);
-                let reach = ash.iter().map(|&p| far(&world, p) + f64::from(world.particle(p).half[0])).fold(0.0, f64::max);
-                let burnt = weighed - world.nodes[0].matter.mass;
+                let alight: Vec<&crate::Particle> = world.particles.iter().flatten().filter(|p| p.alight > 0).collect();
+                let reach = alight.iter().map(|p| f64::from(p.out(struck))).fold(0.0, f64::max);
                 eprintln!(
-                    "a fire set in a wood, seen {seen} (what was lit {set:.0} kg), after {} s: {burnt:.0} kg burnt, ash {reach:.1} m from the tree's foot at most, in {} particles",
-                    step,
-                    ash.len()
+                    "a fire set in a wood, seen {seen} (what was struck {set:.0} kg), after {step} s: {:.0} kg gone, {:.0} kg alight in {} particles, {reach:.1} m from where it was set at most; {} hold heat or fire, {most} at most, {:.2} ms a step",
+                    weighed - world.nodes[0].matter.mass,
+                    alight.iter().map(|p| p.alight).sum::<i64>() as f64 / 1e3,
+                    alight.len(),
+                    world.hot.len(),
+                    spent / step as f64 * 1000.0
                 );
             }
         }
-        let burnt = weighed - world.nodes[0].matter.mass;
-        assert!(
-            burnt > if seen == "by it" { 100.0 * set } else { 0.8 * set },
-            "what was lit burns, and from a site the fire spreads: {burnt:.0} kg"
-        );
+        gone.push(weighed - world.nodes[0].matter.mass);
         assert_eq!(held(&world), world.made - world.lost, "heat is kept");
+        assert_eq!(passed(&world), world.lit, "what is alight and burnt out is kept");
+        // The fire out and the eye gone: what is kept of it.
+        let before = kept(&world);
+        while world.refine([-1e5; 3], usize::MAX) > 0 {}
+        eprintln!(
+            "  kept: {} nodes, {} particles; the eye gone, {} nodes, {} particles",
+            before[0],
+            before[1],
+            kept(&world)[0],
+            kept(&world)[1]
+        );
+        assert_eq!(passed(&world), world.lit, "and merged");
+    }
+    assert!(gone.iter().all(|g| g / gone[0] > 0.5 && g / gone[0] < 2.0), "seen from far, about as much has burnt: {gone:?}");
+}
+
+/** What `world` holds: nodes, particles and bonds, and about how many bytes they take. */
+fn kept(world: &World) -> [usize; 4] {
+    let (nodes, particles, bonds) = (world.nodes.len() - world.free_nodes.len(), world.count(), world.bond_count());
+    let bytes = nodes * size_of::<crate::Node>() + particles * size_of::<crate::Particle>() + bonds * (size_of::<crate::Bond>() + 8);
+    [nodes, particles, bonds, bytes]
+}
+
+/** In how many pieces the thing `id` is: its particles, by what holds them to each other. */
+fn pieces(world: &World, id: u32) -> usize {
+    let (its, mut seen, mut pieces) = (those(world, |p| thing(world, p) == id), std::collections::HashSet::new(), 0);
+    for &p in &its {
+        let mut stack = vec![p];
+        pieces += usize::from(!seen.contains(&p));
+        while let Some(p) = stack.pop().filter(|&p| seen.insert(p)) {
+            let mut with = world.bonded(p);
+            if !world.particle(p).woken {
+                with.extend(world.holders(p));
+            }
+            stack.extend(with.into_iter().filter(|&q| thing(world, world.particle(q)) == id && !seen.contains(&q)));
+        }
+    }
+    pieces
+}
+
+/** The energy of the thing `id`, J: of its motion, and of its height over `ground`. */
+fn energy_of(world: &World, id: u32, ground: f64) -> f64 {
+    let its = those(world, |p| thing(world, p) == id);
+    its.iter()
+        .map(|&p| f64::from(motion(world, p)) + f64::from(world.particle(p).mass) * 9.81 * (metres(world.particle(p).pos)[1] - ground))
+        .sum()
+}
+
+/** A thing to fell: what it is called, its mark, where it stands, where it is seen from, and how it is felled. */
+type Fell<'a> = (&'a str, u32, [f64; 3], [f64; 3], &'a dyn Fn(&mut World));
+
+/**
+ * A thing felled, the eye by it: what its steps cost, and what came of
+ * it. To its finest, as it was, or split by need; on so many threads, for
+ * `seconds` at most, or till all sleeps. One line of the README's table.
+ */
+fn felled(mut world: World, (name, id, base, eye, fell): Fell, finest: bool, threads: usize, seconds: f64) -> String {
+    (world.finest, world.threads) = (finest, threads);
+    let sites =
+        (those(&world, |p| thing(&world, p) == id).iter().map(|&p| f64::from(world.volume(p))).sum::<f64>() / FINEST.powi(3)).round();
+    let before = kept(&world);
+    let start = std::time::Instant::now();
+    fell(&mut world);
+    let waking = start.elapsed().as_secs_f64() * 1000.0;
+    let woken = world.awake.len() - 1;
+    let began = energy_of(&world, id, base[1]);
+    let (mut most, mut sum, mut steps, mut spent, mut held, mut shifted, mut highest) = (0, 0, 0, 0.0, kept(&world), 0.0, began);
+    for _ in 0..(seconds * 60.0) as usize {
+        let start = std::time::Instant::now();
+        world.step(1.0 / 60.0, 10);
+        spent += start.elapsed().as_secs_f64();
+        let energy = energy_of(&world, id, base[1]);
+        let start = std::time::Instant::now();
+        world.recut(1.0 / 60.0);
+        spent += start.elapsed().as_secs_f64();
+        shifted += (energy_of(&world, id, base[1]) - energy).abs();
+        highest = energy.max(highest);
+        let awake = world.awake.len() - 1;
+        (most, sum, steps) = (most.max(awake), sum + awake, steps + 1);
+        if kept(&world)[3] > held[3] {
+            held = kept(&world);
+        }
+        // The eye is by it: what sleeps is seen as fine as it is near.
+        world.refine(eye, 6000);
+        if awake == 0 {
+            break;
+        }
+    }
+    let awake = world.awake.len() - 1;
+    while world.refine(eye, usize::MAX) > 0 {}
+    let asleep = kept(&world);
+    let its = those(&world, |p| thing(&world, p) == id);
+    let mass: f64 = its.iter().map(|&p| f64::from(world.particle(p).mass)).sum();
+    let lies = [0, 1, 2]
+        .map(|k| its.iter().map(|&p| f64::from(world.particle(p).mass) * (metres(world.particle(p).pos)[k] - base[k])).sum::<f64>() / mass);
+    let reach = its.iter().map(|&p| metres(world.particle(p).middle())).map(|m| (m[0] - base[0]).hypot(m[2] - base[2])).fold(0.0, f64::max);
+    let (parts, broken) = (pieces(&world, id), world.nodes.iter().filter(|n| n.matter.thing == id && n.pinned).count());
+    while world.refine([-1e5; 3], usize::MAX) > 0 {}
+    let gone = kept(&world);
+    let memory = |k: [usize; 4]| format!("{} nodes, {} particles, {} bonds, {} kB", k[0], k[1], k[2], k[3] / 1000);
+    format!(
+        "{name}, {sites} sites, {}, {threads} threads: woken as {woken} in {waking:.0} ms; awake {most} at most, {:.0} on average, {:.2} ms a step, {} asks a step, over {:.1} s{}\n  \
+         it lies {:.2} m along, {:.2} up, {:.2} across, reaching {reach:.2} m, in {parts} pieces, {broken} nodes broken; \
+         its energy {began:.0} J, at most {highest:.0}, shifted by {shifted:.0} as it was cut anew\n  \
+         kept before: {}; at most: {}; asleep: {}; the eye gone: {}",
+        if finest { "to its finest" } else { "by need" },
+        sum as f64 / steps as f64,
+        spent / steps as f64 * 1000.0,
+        world.asks / steps,
+        steps as f64 / 60.0,
+        if awake > 0 { format!(", {awake} awake still") } else { String::new() },
+        lies[0],
+        lies[1],
+        lies[2],
+        memory(before),
+        memory(held),
+        memory(asleep),
+        memory(gone),
+    )
+}
+
+/** Chops the trunk at (x, z), `wide` across, through at `high` from the west, as a walker would, chop by chop. */
+fn chop_through(world: &mut World, [x, y, z]: [f64; 3], wide: f64, high: f64) {
+    for _ in 0..(2.0 * wide / 0.1) as usize + 4 {
+        for up in [-0.1, 0.1] {
+            for k in 0..=(2.0 * wide / 0.125) as usize {
+                world.chop(fixed([x - wide - 2.0, y + high + up, z - wide + k as f64 * 0.125]), [1.0, 0.0, 0.0]);
+            }
+        }
+    }
+}
+
+/**
+ * What a step costs, by what happens (README.md): things of growing size
+ * felled, the eye by them, to their finest and split by need. Posts of a
+ * hundred sites, a thousand and ten thousand, cut through and toppled; the
+ * forest's tree, cut and pushed; a house, pushed. To be run alone:
+ * `cargo test --release costs_by_what_happens -- --ignored --nocapture`.
+ */
+#[test]
+#[ignore]
+fn a_step_costs_by_what_happens() {
+    // A post: how high, how wide; cut through a metre up, and set turning over the edge of its stump, three times as fast as would just topple it.
+    let posts = [(4.75, 0.3), (8.9, 0.7), (28.25, 1.3)];
+    for (high, wide) in posts {
+        let post = || {
+            let trees = Trees::Listed(vec![Tree::new(ID, POST, high, wide, 0.0, 7)]);
+            let mut world = World::new(whole(Arc::new(Rolling::new(1, 0.0)), trees), EYE);
+            world.flying = true;
+            while world.refine(EYE, usize::MAX) > 0 {}
+            world
+        };
+        let fell = |world: &mut World| {
+            chop_through(world, POST, wide, 1.0);
+            let (turning, about) =
+                (3.0 * (1.5 * 9.81 * 4.0 * wide * wide / (high * high * high)).sqrt(), [POST[0] + wide, POST[1] + 1.0, POST[2]]);
+            for p in those(world, |p| thing(world, p) == ID && p.awake && metres(p.pos)[1] > POST[1] + 1.0) {
+                let particle = world.particle_mut(p);
+                let r = [0, 1, 2].map(|k| metres(particle.pos)[k] - about[k]);
+                (particle.vel, particle.spin) = ([(turning * r[1]) as f32, (-turning * r[0]) as f32, 0.0], [0.0, 0.0, -turning as f32]);
+            }
+        };
+        for (finest, threads, seconds) in [(true, 1, 2.0), (true, 4, 30.0), (false, 1, 2.0), (false, 4, 30.0)] {
+            eprintln!("{}", felled(post(), ("a post", ID, POST, EYE, &fell), finest, threads, seconds));
+        }
+    }
+    let (_, at) = crate::forest::world(1);
+    let tree = crate::forest::forest(1).nearest(at[0], at[2]).expect("a tree");
+    let [x, y, z] = tree.base;
+    let eye = [x - 2.0, y + 2.0, z];
+    let fell = |world: &mut World| {
+        chop_through(world, tree.base, tree.trunk, 1.0);
+        world.push(fixed([x - 2.0, y + 3.0, z]), [1.0, 0.0, 0.0], 3.0);
+    };
+    for (finest, threads, seconds) in [(true, 1, 2.0), (true, 4, 30.0), (false, 1, 2.0), (false, 4, 30.0)] {
+        eprintln!("{}", felled(forest_at(&[at, eye]), ("a tree", tree.id, tree.base, eye, &fell), finest, threads, seconds));
+    }
+    let valley = crate::valley::Valley::new(1);
+    let house = valley.houses.iter().find(|h| h.wall > 5.0 && h.tower.is_none()).expect("a house of two storeys");
+    let base = house.frame.place([0.0; 3]);
+    let eye = house.frame.place([0.0, 2.0, -house.d / 2.0 - 3.0]);
+    let (s, c) = house.frame.yaw.sin_cos();
+    let fell = |world: &mut World| {
+        world.push(fixed(eye), [-s as f32, 0.0, c as f32], 3.0);
+    };
+    for (finest, threads, seconds) in [(true, 1, 2.0), (true, 4, 30.0), (false, 1, 2.0), (false, 4, 30.0)] {
+        eprintln!("{}", felled(valley_at(&[eye]), ("a house", house.id, base, eye, &fell), finest, threads, seconds));
     }
 }
