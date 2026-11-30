@@ -235,7 +235,10 @@ fn a_tree_falls_the_same_on_one_thread_as_on_several() {
             }
         }
         world.push(fixed([x - 2.0, y + 3.0, z]), [1.0, 0.0, 0.0], 3.0);
+        let start = std::time::Instant::now();
         run(&mut world, 2.0);
+        let cost = start.elapsed().as_secs_f64() / 120.0 * 1000.0;
+        eprintln!("a tree felled, {} awake, on {threads} threads: {cost:.0} ms a step", world.awake.len() - 1);
         let mut all: Vec<_> = world.particles.iter().flatten().filter(|p| p.awake).map(|p| (p.pos, p.vel.map(f32::to_bits))).collect();
         all.sort();
         all
@@ -637,4 +640,50 @@ fn moving_matter_split_and_merged_goes_on_as_it_went() {
     eprintln!("merged in flight: momentum off by {momentum:.1e}, angular momentum {turning:.1e}, energy {energy:.1e}");
     // Its parts' motion past each other, bonds giving, is lost: no more.
     assert!(momentum < 1e-4 && turning < 1e-3 && energy <= 1e-4 && energy > -1e-2, "merged, it goes on as it went");
+}
+
+/** The energy of what is awake, J: of its motion, and of its height over the ground. */
+fn energy(world: &World) -> f64 {
+    let moving = world.awake.iter().filter(|&&p| p != world.player);
+    let each = moving.map(|&p| {
+        let particle = world.particle(p);
+        let own = apply(&about(&matrix(particle.turn), &world.inertia(p)), particle.spin);
+        let motion = (particle.mass * dot(particle.vel, particle.vel) + dot(particle.spin, own)) / 2.0;
+        f64::from(motion) + f64::from(particle.mass) * 9.81 * (metres(particle.pos)[1] - STANDS[1])
+    });
+    each.sum()
+}
+
+/**
+ * A post held together where its sites touch, by no long bonds, struck
+ * hard at its top: it falls and lies, most of its bonds whole, and no
+ * energy is made. It flew apart, its pieces at 50 m/s (README.md).
+ */
+#[test]
+fn a_post_struck_hard_lies_and_makes_no_energy() {
+    let ground = crate::ground::layer(Arc::new(Rolling::new(1, 0.0)), crate::ground::Layer::Ground);
+    let root = Many(ground.into_iter().chain(Region::root(Arc::new(Block([4, 16, 4])))).collect());
+    let mut world = seen_from_afar(Arc::new(root), Material::Wood, u32::MAX);
+    let its = those(&world, |p| thing(&world, p) == TREE);
+    for &p in &its {
+        if metres(world.particle(p).pos)[1] > STANDS[1] + 2.5 {
+            world.particle_mut(p).vel = [10.0, 0.0, 0.0];
+        }
+    }
+    let (bonds, struck) = (world.bond_count(), energy(&world));
+    let (mut most, mut fastest) = (struck, 0.0f32);
+    for _ in 0..4 * 60 {
+        world.step(1.0 / 60.0, 10);
+        world.wake_struck();
+        most = most.max(energy(&world));
+        fastest = its.iter().map(|&p| crate::turn::length(world.particle(p).vel)).fold(fastest, f32::max);
+    }
+    let high = its.iter().map(|&p| metres(world.particle(p).pos)[1] - STANDS[1]).fold(f64::MIN, f64::max);
+    let broken = bonds.saturating_sub(world.bond_count());
+    eprintln!(
+        "struck, {struck:.0} J: at most {most:.0} J, its fastest {fastest:.1} m/s; {broken} of {bonds} bonds broken, its top {high:.2} m up"
+    );
+    assert!(high < 1.5, "it lies: its top {high:.2} m up");
+    assert!(most < struck * 1.1 && fastest < 20.0, "no energy is made: {most:.0} J of {struck:.0}, {fastest:.1} m/s");
+    assert!(broken * 4 < bonds, "most of its bonds hold: {broken} of {bonds} broken");
 }

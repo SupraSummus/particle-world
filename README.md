@@ -117,8 +117,9 @@ What moves a particle is its neighbours alone;
 particles are moved on threads,
 the same bit for bit on any number of them.
 A bond is worked out by both its ends, each as its first end sees it,
-to the same bits,
-so both find it broken together: twice the work, and no waiting.
+to the same bits: twice the work, and no waiting.
+Whether it broke is judged once a step, of where the step leaves its ends
+(what was found, a post that flew apart).
 Sleep is local too:
 a particle none of whose matter has gone 3 cm for a second, along or turning,
 among bonded neighbours as still, sleeps,
@@ -374,8 +375,9 @@ Particles can be held to equalities instead
    Checked on a post, swayed and then fallen.
    Swayed, far off it is one particle of 192,
    its centre of mass within 0.3 mm, and back, its particles lie within 0.5 mm.
-   Fallen, it broke in 33 places, and is 33 particles far off;
-   back, they lie within 9 mm.
+   Fallen, it broke in 9 places, and is 9 particles far off;
+   back, they lie within 4 mm
+   (33 places, while bonds broke in a substep: what was found).
    In motion too: a block thrown up turning,
    split to its finest in flight, 108 particles, and merged again,
    keeps its momentum, its angular momentum and its energy of motion
@@ -538,8 +540,64 @@ What held, and what stood in the way.
   and the floor sags 3.6 cm and the deck 7.2.
   Kept, and the chop's breaking of them through what it takes:
   bonds that hold a pose do not yet do what they did.
-  That a post without them flies apart is not understood,
-  and may wait in what has them too.
+  Why a post without them flew apart was found since (below),
+  and waited in what has them too.
+
+### A post that flew apart
+
+A post held together by neighbours' bonds alone, cut and pushed over,
+flew apart as it struck the ground.
+What was recorded at its first breaks, pushed at 10 m/s
+(at 8, as its test pushes it, it lay):
+
+- Where the post's corner struck, 17 bonds broke in one step;
+  the twelve recorded broke bent, in its substeps 2 to 5 of 10.
+  Eleven were not stretched but pressed, 1 to 4 cm of their 25:
+  a bond holds its ends apart only as hard as one iteration takes it to,
+  and what struck came at 14 m/s.
+- **A bond broken in a substep left its two held by nothing**
+  till contacts were found again, as the next step began:
+  an edge is a bond or a contact, and which is said once a step.
+  Coming at each other at up to 6 m/s, for 5 to 8 substeps,
+  two were found up to 12 cm deep in each other.
+- A contact pushes all of that out in one substep, 1/600 s:
+  the two are still bonded to those beside them,
+  and a bond turns what it is moved by into speed.
+  In that step 83 bonds broke, the first in its second substep,
+  bent from 0.005 rad to 0.1 and 0.2 in one, for the 0.08 they bear;
+  in the step after, 156, and what moved had half again its energy.
+  Within half a second 2600 of 2800 bonds were broken, and pieces went at 43 m/s.
+
+So the guess held, but for where the depth came from:
+not from how deep the two were born in each other, which was 0,
+but from the substeps in which nothing held them.
+**Mended by taking away:** a bond is judged once,
+of where the step leaves its ends, so two are held by it or meet, always.
+Each end no longer finds for itself what broke, nor do groups ask.
+Pushed at 8, 10, 16 and 24 m/s the post now falls and lies,
+30, 72, 310 and 437 of its 2800 bonds broken,
+nothing half again as fast as it was pushed;
+what the next step's contact finds is how far the bond was pressed,
+4 cm at most, pushed at 10.
+Checked: a post of neighbours' bonds alone, struck at 10 m/s, lies
+(`a_post_struck_hard_lies_and_makes_no_energy` in `src/tests.rs`);
+it went up 52 m, at 39 m/s.
+The block's table is as it was, to the digit.
+A step costs no more: a felled tree, 3600 awake, 67 ms on four threads for 81,
+as its test says, run alone
+(`a_tree_falls_the_same_on_one_thread_as_on_several`).
+
+The second guess, that bonds break by where a substep leaves their ends
+and not by how hard they are pulled, holds of the strike itself:
+in the three steps after it 87 bonds broke at 10 substeps a step, and 8 at 20.
+It is not what made the energy: at 20 substeps the post flew apart as well.
+Judged once a step, 44 break.
+
+Not mended: bonded, two are pressed centimetres into each other
+by what strikes them, as a bond is only as stiff as an iteration takes it to be;
+once it breaks they meet that deep, and are pushed out at once.
+It no longer runs away, and is the same fault as two means for one particle (to do):
+a contact is stiffer than the bond it follows.
 
 ### Particles that turn
 
@@ -629,7 +687,7 @@ Not tried again since: some may no longer hold.
   (`STILL` and `DROWSE` in `src/sim.rs`, `TOGETHER` in `src/lod.rs`,
   the groups of `src/sim/coarse.rs`) and a state of its own.
   They could be two cuts through the one tree: what is seen, and what moves.
-  Not begun: a post that flies apart (below) comes first.
+  Not begun.
 - **Nothing in play wakes coarse yet**:
   the walker's chops and pushes, and what moving matter strikes,
   wake to the finest.
@@ -638,8 +696,8 @@ Not tried again since: some may no longer hold.
 - **Bonds give back all they take**, so a coarse tree bounces
   where a fine one's leaves give.
 - **Long bonds are still needed** (what was found, one relation):
-  without them a floor sags and a felled post flies apart.
-  Why it flies apart is to find first.
+  without them a floor sags.
+  A felled post no longer flies apart (what was found).
 - **A bond as three points held** costs half again as much a step.
   Fewer bonds might pay for it:
   held as a pose, matter may not need its bonds across edges and corners.
