@@ -24,7 +24,8 @@ One primitive, the particle:
 a portion of matter, a rigid frame:
 a place and how it is turned, how fast it goes and turns,
 a mass and an inertia, a box in its own frame,
-a material, what heat it holds, and one colour.
+a material, one colour, and amounts that add up:
+what heat it holds, how much of it is alight and how much burnt out.
 The same at every level of detail:
 a trunk far off is one particle, and falls as one.
 Matter of two colours in one piece is not two particles overlapping:
@@ -60,6 +61,11 @@ Other pieces, mostly empty (a square of trees far off),
 are boxes of their bounds' proportions, as large as their matter.
 A thing turned on its lattice keeps its height and its footprint's area:
 its particles are born unturned still.
+A box has a middle of its own, where its piece says:
+leaves are not as heavy all through the box they are in.
+It was about the centre of mass,
+and the parts of a crown split as it fell
+were born up to a quarter of a metre in the ground, and thrown out of it.
 Particles were points with boxes that did not turn,
 and what turned was groups of them:
 the primitive was already the group.
@@ -110,7 +116,11 @@ Both limits are on how hard, and `close` keeps both:
 past its own a contact's point slides, and a bond breaks
 (what was found, what a bond carries).
 
-**The solver is local.**
+**The solver is local in what it costs, not in what it may see.**
+Nothing is to be worked out over all that is awake at once:
+what is awake may be a construction of any size.
+A particle may read farther than its neighbours, within a bound;
+as it is, it reads only them.
 Its iterations are Jacobi's, not Gauss–Seidel's, and gathered:
 each awake particle reads its neighbours' places and turns as they were,
 works out its own correction, along and turning,
@@ -142,6 +152,9 @@ so what is cut apart is two groups at once.
 A group moves as a rigid piece, and turns, its particles with it.
 A particle bonded to none is of no group, and settles its own:
 moved by a group of one, loose ground was thrown out of what it was pressed into.
+One bonded only to what sleeps is a group of its own,
+also where no two awake are bonded:
+its own mean is too slow for many bonds (what was found, cost).
 A bond is to a group what it is to its particles:
 three points of each held together,
 strained as far (`strain` in `src/sim.rs`),
@@ -179,14 +192,12 @@ nearly does (what was found).
 **Matter is born asleep, as generated,** in equilibrium.
 Only what is struck wakes:
 by a chop, a push, or matter that comes at it faster than a metre a second
-where the two meet,
+where the two meet, over a step
+(in a substep, what only trembles does, and woke what it lay on, without end),
 and with what is struck, all of one piece of matter with it
 (`wake` in `src/lib.rs`).
 Judged by how fast the mover went, anywhere in it,
 one turning in place woke all around it.
-Waking splits matter no deeper than it is asked to:
-to its finest, where the walker chops and pushes,
-or a tree as its first parts, a trunk and a crown, which then fall as two particles.
 The engine knows no bodies; what moves together is what holds together.
 Two pieces near each other hold if either one's says so,
 their boxes touching, and are then bonded;
@@ -220,25 +231,76 @@ Touching was judged by spheres as large as pieces,
 and a coarse piece of a trunk touched none of the fine ones beside it,
 so half a tree woke.
 
-**Heat is a second thing held** (`src/heat.rs`).
-Each particle holds some, over what it has as warm as the air,
-in whole units, a thousandth of a joule:
-it adds up, a node's is its parts'.
+**Matter that moves is split by need**, not by the eye.
+It wakes as coarse as it holds together:
+what wakes is first made one particle, node by node up the tree,
+wherever a node's parts hold to each other as generated,
+lie as generated, and would fit its box
+(`gathered` in `src/lod.rs`).
+A tree by the eye, 3600 particles asleep, wakes as a trunk and a crown,
+and the leaves that hang from it by a corner alone.
+A particle is then split only where its parts would do other than it does,
+there and no farther, each time down the tree as far as the need goes
+(`rend` in `src/lod.rs`):
+
+- **where it would meet another, its box mostly empty**,
+  less than half full of its matter, down to parts that are not:
+  a crown is where its leaves are, not all through its box;
+- **where it would meet an awake one less than half as heavy**,
+  down to parts that are not:
+  each particle settles what it meets with that alone,
+  and the heavier presses through the lighter, though it lies on the ground;
+- **where a bond of it is pulled too far apart**, to its finest there:
+  coarse, it might break part way.
+  Only between two that split no further does a bond break, for good;
+- **where the walker chops**, to its finest within reach of the chop;
+- **where moving matter strikes it asleep**, to its finest there,
+  and what is struck then wakes.
+
+The first two before a step moves anything (`met` in `src/sim.rs`):
+found after, a box had already been stopped by what it did not meet.
+Awake parts that keep to each other are one particle again
+(`knit` in `src/lod.rs`):
+lying where the first of them has the others, within a millimetre,
+going as it carries them, none asked to be finer for a second,
+and such that the one particle would not be asked to be finer
+by what it meets.
+Splitting and merging read the one measure, so neither undoes the other.
+The eye splits and merges only what is asleep.
+
+**A particle holds amounts** (`src/heat.rs`), which add up,
+a node's its parts': its heat, in whole units, a thousandth of a joule,
+over what it has as warm as the air;
+and how much of it is alight, and how much has burnt out,
+in grams of what it was unburnt. The rest of it is unburnt yet.
 How warm a particle is is derived:
 its heat, for how heavy it is and what its material holds a kelvin.
-Heat passes between particles whose boxes touch,
+Heat passes between particles whose matter touches,
 asleep or awake, fine or coarse:
 by how much they touch, how far it is through each to there,
 and how they differ;
 each pair as were the two alone, never past alike,
 and all from how warm they were as the step began, so in any order.
-The air is one more neighbour, over what of a box touches nothing.
-Only where there is heat is anything worked out, and nothing is woken.
-Wood, leaves and hay, warm enough, burn:
-lighter each second by a sixtieth of what they weighed,
-their node and those above it with them,
-and warmer by what burning gives;
+The air is one more neighbour, over what of a particle touches nothing.
+**Fire goes through matter as a front**, at a speed of its material,
+kindling what is unburnt behind as much of it as it goes through.
+From a particle burnt through, alight still, into each it touches,
+across where they touch;
+and within a particle, around what of it has passed, as a ball has it,
+or around what has not, if that is less:
+no more than across the particle, the long way.
+So a chain of particles burns through as fast, whatever their sizes,
+and nothing is kindled whole.
+What is alight burns out, a sixtieth of it a second:
+warmer by what burning gives, and lighter, its node and those above it too;
 what is left, a twentieth, is ash.
+What a hand lights is ten kilograms, however large the particle struck,
+and where it is struck is the middle of what has passed of it:
+a centre, as mass has one, that adds up as mass does.
+Only where there is heat or fire is anything worked out, and nothing is woken.
+Where matter is, for this, is its piece's bounds, not its box:
+squares of trees far off are boxes as large as their matter, apart,
+and their heat and fire would not pass.
 Heat is not held as points are (what was found, heat):
 what the two have alike is that neighbours settle a difference between them,
 no further than a limit.
@@ -249,8 +311,9 @@ No chunks, and no octree of matter:
 the world is one tree of pieces (`src/lod.rs`),
 its root one particle as heavy as the world.
 The particles are a cut through it:
-a piece nearer than 32 times its size is split into its parts,
-each with a particle, and merged back farther than that.
+a piece asleep, nearer than 32 times its size, is split into its parts,
+each with a particle, and merged back farther than that;
+what moves is cut by need (the model).
 Nothing is ever unloaded, only coarse.
 The eye says when a piece is split, the piece into what, and into how many:
 a block of ground halves, a tree is a trunk and a crown,
@@ -273,8 +336,10 @@ Where it lay was the mean of where its parts had it,
 and matter never moved a case of its own, to come back the same.
 What the parts were bonded with outside it, it is;
 split again, its parts that touch that are.
-Its heat is its parts', and split, they are as warm as each other;
-burnt, it is as much lighter, and its parts weigh what it does.
+Its heat is its parts', and split, they are as warm as each other.
+What of it is alight and burnt out is its parts',
+and split, theirs by how near they are to the middle of it:
+those that burnt out are as much lighter, and the rest as heavy as they were.
 Only where a bond broke, or matter was taken away,
 do nodes stay split, pinned: the one that holds both ends of what broke,
 and those above it.
@@ -283,13 +348,17 @@ what burnt, and what heat there is.
 Woken matter stayed split for good,
 and memory grew with all that was ever touched.
 
-**Matter in motion is split and merged as it goes.**
+**Matter in motion is split and merged as it goes**, by need.
 Split, its parts go on with its momentum and its angular momentum,
 turning about their centre of mass, bonded as they hold;
 merged, parts all awake are one particle with theirs.
 Its energy is kept too
 where its parts' inertias add up to its own (the contract).
 Parts awake and asleep are not merged: what is asleep is fixed.
+Merged, it lies where its first part has it:
+moving, only if its parts lie so within a millimetre.
+Asleep, within 6 cm; moving, what one particle for parts 6 cm apart then met
+pushed it out at once, and whole posts were thrown up at 10 m/s.
 
 ## Generators
 
@@ -402,11 +471,13 @@ Particles can be held to equalities instead
 5. **Moved matter merged and split again lies where it lay:**
    as heavy to the bit, its centre of mass where it was,
    its particles within `TOGETHER` of where they lay.
-   Checked on a post, swayed and then fallen.
-   Swayed, far off it is one particle of 192,
-   its centre of mass within 0.6 mm, and back, its particles lie within 1 mm.
+   Checked on a post, swayed and then fallen,
+   as its finest particles and as coarse as it holds together, one.
+   Swayed as 192, far off it is one particle,
+   its centre of mass within 0.6 mm, and back, its particles lie within 1 mm;
+   as one, where they lay.
    Fallen, it broke nowhere, and is one particle far off;
-   back, they lie within 0.2 mm.
+   back, they lie within 1.5 mm, and fallen as one, within 0.8.
    (It broke in 33 places while bonds broke in a substep,
    in 9 judged once a step, and in none held by three points.)
    In motion too: a block thrown up turning,
@@ -415,20 +486,27 @@ Particles can be held to equalities instead
    within a millionth split;
    merged, its momentum as well, its angular momentum within 0.008%
    (merged level by level, in floats),
-   and its energy within 0.008%, more:
+   and its energy within 0.001%, more:
    turning, its bonds give, and merged it has the generator's inertia again.
+   Merged into 3 particles, not one:
+   parts that do not lie within a millimetre of each other,
+   their bonds giving as they turn, are not merged in motion.
 6. **What moves coarsely moves as it should, and as its parts do.**
    Checked on a block, thrown, turning, sliding and toppled,
    against answers worked out by hand (below):
    one particle within 3% of them,
    and many too, but where it lies toppled, 4.6% far.
-7. **Heat is kept**, to the unit:
-   what there is in matter is what was made, by burning and by hand,
-   less what went to the air and with matter taken away.
-   Checked, of a post burning, and merged and split again.
-8. **Heat goes as far through coarse matter as through fine.**
-   Checked on a beam warmed at its end (what was found, heat).
-   What burns does not burn as far coarse as fine, and that is not checked.
+7. **What a particle holds is kept**, to the unit:
+   the heat in matter is what was made, by burning and by hand,
+   less what went to the air and with matter taken away;
+   the matter alight and burnt out is what was set alight.
+   Checked, of a post burning, and merged and split again:
+   merged it burns on, and split again, the middle of what has passed of it
+   is within 14 cm of where it was.
+8. **Heat and fire go as far through coarse matter as through fine.**
+   Heat, checked on a beam warmed at its end (what was found, heat).
+   Fire, on a wood: seen from far, as much has burnt after as long
+   as seen by it, within twice (what was found, fire).
 
 **Inertia adds up where the generator's does.**
 A piece says its inertia, about its centre of mass, as it says its mass,
@@ -723,23 +801,14 @@ A second quantity, to see what "one relation between neighbours" bears
   | 60 min | 0.804, 1.11 m | 0.804, 1.13 | 0.805, 1.13 |
   | 120 min | 0.652, 1.41 m | 0.652, 1.45 | 0.654, 1.43 |
 
-- **A fire does not burn as far coarse as fine.**
-  The forest's tree nearest where one stands, kindled a metre up;
-  how much has burnt
-  (`a_fire_set_in_a_wood_burns_seen_near_and_from_far`).
-  Not tuned to agree, and not mended.
-
-  | seen | what was lit | after 60 s | 180 s | 600 s |
-  |---|---|---|---|---|
-  | by it | a site, 11 kg | 46 kg | 1056 | 3637 |
-  | 150 m off | a piece of trunk, 1973 kg | 1874 kg | 1874 | 1874 |
-  | 700 m off | a square of trees, 15 154 kg | 2466 kg | 7397 | 15 030 |
-
-  The rate heat passes at is not why. A particle has one temperature:
-  what is struck is lit whole, as large as it is seen;
-  it kindles whole or not at all, with no front within it;
-  and it burns out in a minute whatever its size.
-  Matter merged while it burns goes out; this was not measured.
+- **A fire did not burn as far coarse as fine**:
+  lit 150 m off it burnt 1874 kg and stopped,
+  lit 700 m off a whole square of trees burnt, 15 030 kg, lit by it 3637.
+  A particle had one temperature:
+  what was struck was lit whole, as large as it was seen;
+  it kindled whole or not at all, with no front within it;
+  and it burnt out in a minute whatever its size.
+  Mended since (below, fire).
 - **Heat is not points held.**
   It asks how much two boxes touch, which a contact does not know,
   and settles a difference in a number each holds, not a gap between frames.
@@ -756,9 +825,182 @@ A second quantity, to see what "one relation between neighbours" bears
   Neighbours come in another order by it, and sums round otherwise:
   the block of many lies at 1.961 m for 1.950, the deck sags 7.7 cm for 7.5.
 - Invented numbers: what burns passes heat a thousand times as readily
-  as wood conducts, as flames would; it burns out in a minute.
+  as wood conducts, as flames would.
   A fire's inside is thousands of kelvins warm.
 - Not looked at: the window's kindling, by middle click. There was no GPU.
+
+### Cost by what happens
+
+Things of growing size felled, the eye by them:
+posts cut through and toppled, the forest's tree cut and pushed,
+a house pushed
+(`a_step_costs_by_what_happens`, left out of the tests: it takes an hour).
+To their finest, as it was, and split by need (the model).
+Awake at most and on average, and a step, on four threads, till all sleeps
+or for 30 s; a step on one thread over the first 2 s.
+Measured before a bond broke by what it carries,
+and before a particle alone was a group: not measured again.
+
+| thing | sites | cut | awake | a step, one thread | four | asleep after | lies along, up | pieces |
+|---|---|---|---|---|---|---|---|---|
+| a post | 100 | finest | 114, 88 | 4.9 ms | 7.2 | 3.0 s | 1.51 m, 0.01 | 3 |
+| | | by need | 39, 19 | 1.2 | 2.6 | 2.9 | 1.74, 0.01 | 5 |
+| a post | 1008 | finest | 960, 796 | 45 | 27 | 3.8 | 3.94, 0.50 | 7 |
+| | | by need | 296, 131 | 6.2 | 12 | 20.8 | 3.78, 0.50 | 29 |
+| a post | 10 472 | finest | 11 242, 4420 | 639 | 136 | 22.4 | 14.72, 1.12 | 222 |
+| | | by need | 1135, 467 | 24 | 31 | 19.4 | 14.60, 1.13 | 237 |
+| a tree | 3678 | finest | 3803, 3496 | 147 | 80 | not in 30 | -2.51, 1.59 | 48 |
+| | | by need | 1359, 937 | 17 | 33 | not in 30 | 0.49, 1.51 | 75 |
+| a house | 11 788 | finest | 11 788, 4744 | 240 | 75 | 3.0 | stands | |
+| | | by need | 1980, 1143 in 2 s | 62 | | not found | stands | |
+
+- **Awake matter grows about as a thing's surface, split by need**:
+  19, 131 and 467 particles for a post of a hundred sites, a thousand, ten.
+  To the finest it grows as its sites: 88, 796, 4420.
+  A step on one thread costs a fourth, a seventh, a twenty-seventh.
+- **A felled tree's step is 17 ms for 147**, on one thread, and 33 for 80 on four.
+  Its crown is most of it: a box mostly empty is split wherever it meets
+  another tree's leaves, and its trunk wherever it meets its own.
+- **It lies about where the fine one does**, a post: within 0.25 m of 4 and 15.
+  In more pieces: 29 for 7.
+  A tree does not, either way twice (what was found, a block).
+- **It sleeps later**: a post of a thousand sites after 21 s, for 4.
+  Over the whole fall it costs more: 15 s of work for 6.
+- **A house pushed is worse split by need.**
+  To its finest it wakes whole, settles and sleeps in 3 s.
+  By need it wakes as 785, and is 1980 after 2 s and growing,
+  295 nodes of it broken for 61: its walls, boxes mostly empty,
+  are split where they meet, and its coarse bonds part where fine ones held.
+  On four threads its 30 s were not done in ten minutes. Not mended.
+- **A post woken as one particle fell a step unheld**,
+  once a bond broke by what it carries: it holds to the ground by 92 bonds,
+  each asked a 276th of the mean, and no group was made where none join.
+  A millimetre down, 40 bonds were asked more than they bear,
+  and it was split to 116. It is a group of its own now,
+  and its bonds carry 10 kN of its 28, none over 0.002 of what it bears.
+- **Bonds that broke in one step were handled one by one**,
+  the later by a number an earlier split had given to a new bond.
+  Where to split is found for all before any is split.
+- **On four threads a small step is dearer**: 2.6 ms for 1.2.
+  Threads are started anew each substep.
+- **Waking costs by what is seen**, once: 273 ms for the largest post, cut
+  chop by chop, for 3.2 s to its finest.
+- **Memory**: awake, the largest post holds 3.8 MB more than asleep, for 10.7;
+  the eye gone, 0.4 MB is kept of it, for 3.8: what broke.
+- **Energy**: none was over what a fall began with.
+  Cutting anew shifted 20 J of 15 MJ. Within a step it rose by a tenth, once,
+  as the rules stood before the last (below); not measured again.
+- **One piece of the largest post lies 247 m off**, split by need;
+  37 m to its finest. Thrown; why was not found.
+
+What was tried for the rule, and left:
+
+- **Split where struck hard**, both that meet.
+  Parts were born 14 cm in each other, where the heavier had not been
+  pushed out of the lighter, and thrown at 47 m/s.
+- **The heavier split only for what is bonded to none.**
+  Trunk pieces pressed leaves through the ground, to fall for ever.
+- **Bonds made as generated**, so that matter split keeps its strain.
+  A post slept in 5 s. A crown is bonded softly, coarse,
+  and hangs decimetres off: split, its fine bonds pulled it back at once,
+  the energy a fifth over, and it never slept.
+  Bonds are made as matter lies, as they were.
+- **Parts made one within 6 cm**, as the eye has it asleep.
+  What the one particle then met pushed it out,
+  its group with it, and no contact took that speed back:
+  a post lying was thrown up, 75 kJ to 385 in a step.
+- **A box about its centre of mass** (the model).
+- **A box not full, split where met**: a trunk is a disc in a square,
+  three quarters full, and was split to its finest wherever it lay.
+- **What touches kept from merging by a mark each step.**
+  Left for the one measure: read where matter would be split,
+  and where it would be made one.
+- **That one measure as one function.** Tried last:
+  the tests passed, and a tree took twelve times as long. Why was not found;
+  it is two pieces of code that say the same.
+
+What it is not: simple.
+Matter is split for five reasons, at four moments of a step;
+parts lie together within 6 cm for the eye and within 1 mm to move;
+what is not to be undone is kept by a measure and by a clock;
+whether one particle would stand for its parts is asked three ways at once
+(`fits` in `src/lod.rs`);
+the heavier is split for the lighter only to spare the solver;
+and a switch keeps the finest, to compare with.
+Most of it follows from each particle settling what it meets alone.
+
+### Fire, as amounts
+
+A particle held one temperature, and kindled whole or not at all.
+Now it holds how much of it is alight and how much has burnt out
+(the model), and fire goes through it as a front.
+The forest's tree nearest where one stands, struck a metre up;
+how much has gone up in smoke, and how much is alight
+(`a_fire_set_in_a_wood_burns_seen_near_and_from_far`).
+Not tuned to agree.
+
+| seen | what was struck | after 60 s | 180 s | 600 s | hold heat or fire, at most | a step |
+|---|---|---|---|---|---|---|
+| by it | a site, 11 kg | 1043 kg, 1726 alight | 4164, 1608 | 9064, 2 | 4370 particles | 11.7 ms |
+| 150 m off | a piece of trunk, 1973 kg | 532 kg, 993 alight | 3007, 1491 | 9015, 24 | 75 | 2.4 |
+| 700 m off | a square of trees, 15 154 kg | 400 kg, 1194 alight | 4349, 2547 | 14 353, 46 | 94 | 0.9 |
+
+- **Seen by it and 150 m off, as much has burnt after ten minutes**,
+  within a hundredth; 700 m off, 1.6 times as much.
+  There a square of trees is one particle, and burns whole:
+  seen by it, the fire does not reach all of them.
+  Whether crowns touch is the generator's to say, and coarse it says less.
+- **Early they differ, within twice.**
+  Seen by it the fire goes both ways along a trunk and across it at once;
+  in one particle it is a ball around where it was struck,
+  growing no faster than across the particle, the long way.
+- **It costs by where there is fire**: far off, a step takes a twelfth.
+  Not by how many hold any: a particle far off costs three times one near,
+  as one hundreds of metres wide looks far for what it touches.
+- **What a particle holds is kept**, to the gram and the unit of heat,
+  through burning, merging and splitting
+  (`what_is_held_is_kept_and_a_nodes_is_its_parts`).
+- **A fire merged goes on**, half as fast:
+  a post alight, made one particle with the square it stands in,
+  kindles 126 kg more in 5 s, for the 250 its 192 particles would have.
+  Split again, the middle of what has passed is 14 cm from where it was.
+- **The fire out and the eye gone, nothing is kept but numbers.**
+  All of it is merged, to the world's one node:
+  how much of it burnt out, and the middle of that.
+  What is kept does not grow with what burnt, nor with its edge;
+  what is lost is its shape.
+  Split again, what burnt is given to the parts nearest that middle:
+  a wood burnt in a ring comes back burnt in a disc.
+  To keep the shape, nodes burnt in part would stay split, as what broke does,
+  and memory would grow as the fire's edge. Not built.
+- **How fire goes through a particle**: as a front, at its material's speed.
+  The same at every level in what it is made of, as heat's rule is:
+  across where two touch it is exact, a chain of any sizes burning as fast.
+  How much front there is within a particle is not known, and is estimated:
+  as a ball's around what has passed. An estimate, as a piece's weight is.
+- **Where in a particle the fire is**: a middle, of what has passed.
+  It adds up as the centre of mass does, and says where a hand lit it.
+  It is enough to share fire among a node's parts
+  with its middle where it was;
+  it is not enough to say its shape. That would take how far it is spread:
+  second moments, which add up too. Not built.
+- **No second kind of state was needed**, and no mechanism that does not add up
+  but the estimate of the front.
+- **Deleted**: kindling by warmth, and a material's kindling temperature.
+  Heat is made by burning and passes as it did; it kindles nothing.
+- **All that burns burns as fast**, 5 cm a second.
+  A particle is of one material, its heaviest's:
+  a square of trees is leaves, and a trunk in it would burn as they do.
+  Speeds by material need amounts by material.
+- Would follow, not built.
+  **The colour of a coarse particle of more than one material**:
+  from amounts by material, as their mean; and from what there is now,
+  how much of a particle is ash and alight could colour it.
+  **Breaking**: how much of a particle is broken can be held as what burnt is,
+  adding up, with a middle, shared among parts by how near they are.
+  The law would not follow: breaking is not a front.
+- Not checked: fire in matter that moves or is turned;
+  a particle alight split by need; the window's kindling. There was no GPU.
 
 ### Particles that turn
 
@@ -848,16 +1090,41 @@ Not tried again since: some may no longer hold.
   A group that turned as it moved, not along a line, might bear a bond as it is.
 - **Leaves held at a corner alone hang in the air**, asleep, as their tree falls:
   what holds together must be generated connected.
-- **A fire burns as large as it is seen** (what was found, heat):
-  a particle has one temperature.
-  What is lit could be as much matter whatever the level.
+- **A particle is of one material**: one of several burns as its heaviest does,
+  so all that burns burns as fast, and a fire merged into the world whole,
+  which is rock, goes out.
+  Amounts by material would say how fast, and what colour (what was found, fire).
+- **Fire has a middle, and no shape**:
+  a fire grown from within a particle is split as a slab is (what was found, fire).
 - **What burns through should fall**: burning wakes nothing.
   Leaves held to nothing burn where they hang, and nothing shows heat but ash.
 - **Whether two boxes touch is asked three ways**:
-  as generated, for what holds (`holding` in `src/lib.rs`);
+  as generated, for what holds (`holds` in `src/lib.rs`);
   as they lie, turned, for what a split node is bonded to (`touching` in `src/sim.rs`);
-  as they lie, along the world's axes, for heat (`touch` in `src/heat.rs`),
-  so a turned box touches too widely.
+  as they lie, along the world's axes, for heat and fire (`touch` in `src/heat.rs`),
+  so a turned box touches too widely; and there by pieces' bounds, not their boxes.
+- **What moves coarsely is drawn coarsely**:
+  a crown falling is its box, till it meets the ground.
+  What is seen and what moves are one cut still;
+  a particle could be drawn as its parts.
+- **A house pushed is worse split by need** (what was found, cost):
+  it grows finer and breaks where to its finest it settles. The first to mend.
+- **The measure of need is written twice**, for splitting and for merging
+  (`met` and `asked_finer` in `src/sim.rs`); as one function a tree took
+  twelve times as long (what was found, cost).
+- **Each particle settles what it meets with that alone**,
+  so the heavier is split down to the lighter where they meet
+  (the model), and a trunk is as fine as the leaves it lies on.
+  The solver need not be so local (the model):
+  what a particle meets could be settled with what that lies on too,
+  a few particles deep, or by groups, as bonds are;
+  then the heavier need not be split, and this rule could go.
+  Not tried.
+- **A step in which matter is cut anew can make energy**
+  (what was found, cost): a tenth of a fall's, at worst.
+- **The eye merges what need split, asleep**, a second after:
+  a box mostly empty, far off, with matter awake on it,
+  is split and merged for as long.
 - **The house's and the bridge's tests allow 6 and 9 cm of sag**, for 3:
   to be taken back when floors no longer sag.
 - **Sleep, groups and merging are one idea, thrice**:
@@ -866,13 +1133,11 @@ Not tried again since: some may no longer hold.
   (`STILL` and `DROWSE` in `src/sim.rs`, `TOGETHER` in `src/lod.rs`,
   the groups of `src/sim/coarse.rs`) and a state of its own.
   They could be two cuts through the one tree: what is seen, and what moves.
-  Not begun. What it must bear, found since:
+  Begun: what moves is cut by need, not by the eye (the model).
+  Sleep as a node at rest, and groups as nodes, are not.
+  What it must bear, found since:
   a group's move is a straight line, so a bond can be no stiffer to it
   than an iteration takes it to be, and floors sag by that.
-- **Nothing in play wakes coarse yet**:
-  the walker's chops and pushes, and what moving matter strikes,
-  wake to the finest.
-  What is struck far off could wake no finer than the eye has it.
 - **Boxes born overlapping**, coarse and turned: the rule is of them unturned.
 - **Bonds give back all they take**, so a coarse tree bounces
   where a fine one's leaves give.
@@ -904,10 +1169,11 @@ cargo test --release
 
 CI runs the same (`.github/workflows/ci.yml`).
 The tests print what the README's tables hold (`-- --nocapture`);
-what a step costs is printed by the felled tree's, to be run alone:
+what a step costs is printed by one left out of them, minutes long,
+to be run alone:
 
 ```bash
-cargo test --release a_tree_falls_the_same -- --nocapture
+cargo test --release a_step_costs -- --ignored --nocapture
 ```
 
 What happens is told on stderr, by the world's clock, as the panel shows it,

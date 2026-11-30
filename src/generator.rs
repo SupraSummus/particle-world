@@ -99,6 +99,10 @@ pub trait Piece: Send + Sync {
         let scale = (self.matter().volume / sides.iter().product::<f64>()).cbrt();
         sides.map(|s| s * scale)
     }
+    /** Where the middle of that box is: its centre of mass, unless it says. */
+    fn middle(&self) -> Option<[f64; 3]> {
+        None
+    }
     /** Whether it splits further. */
     fn divisible(&self) -> bool;
     /** Its parts: their masses and volumes are made to add up to its own, as they are to each other. */

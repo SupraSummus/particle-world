@@ -162,7 +162,7 @@ impl Renderer {
             if i as u32 == world.player {
                 continue;
             }
-            let at = delta(p.pos, eye.at);
+            let at = delta(p.middle(), eye.at);
             let [x, y, z] = p.half;
             if at[0] * forward[0] + at[1] * forward[1] + at[2] * forward[2] < -(x * x + y * y + z * z).sqrt() {
                 continue;
