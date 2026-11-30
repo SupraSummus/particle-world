@@ -219,12 +219,10 @@ pub struct Bond {
     pub at: [V3; 2],
     /** How `b` is turned in `a`'s frame. */
     pub turn: Quat,
-    /** How far apart they were, m. */
-    pub rest: f32,
     /** How much it gives pulled, m/N, and bent, rad/(N m). */
     pub compliance: f32,
     pub twist: f32,
-    /** How far it stretches before it breaks, of `rest`, and how far it bends, rad. */
+    /** How far it stretches before it breaks, m, and how far it bends, rad. */
     pub strain: f32,
     pub bend: f32,
 }
@@ -470,19 +468,18 @@ impl World {
         // How much it gives, a pascal pulling it, a metre long and a square metre wide.
         let give = (1.0 / ma.stiffness + 1.0 / mb.stiffness) / 2.0;
         let area = across(pa).min(across(pb));
-        let strain = ma.strength.min(mb.strength) * give;
+        let strain = ma.strength.min(mb.strength) * give * rest;
         let bond = Bond {
             a,
             b,
             at: [pa.local(d.map(|x| -x / 2.0)), pb.local(d.map(|x| x / 2.0))],
             turn: turn::mul(turn::inverse(pa.turn), pb.turn),
-            rest,
             compliance: rest / area * give,
             // A square rod's second moment of area is its area squared over 12.
             twist: rest / (area * area / 12.0) * give,
             strain,
             // Bent, its outer side is stretched by half its width for each radian.
-            bend: strain * rest / (area.sqrt() / 2.0),
+            bend: strain / (area.sqrt() / 2.0),
         };
         let id = match self.free_bonds.pop() {
             Some(i) => {

@@ -2,7 +2,8 @@
 //! substeps of one iteration each. Bonds hold particles as they were to
 //! each other, as stiff as their compliance lets them, and break stretched
 //! or bent too far; contacts keep particles' boxes apart where they meet
-//! (sim/meet.rs), with friction. What is asleep is fixed: it bears
+//! (sim/meet.rs), with friction. What a point held asks, of either, is
+//! one thing (Poses::close). What is asleep is fixed: it bears
 //! what is awake on it. A particle still long enough, among neighbours as still, sleeps again.
 //! Groups of particles are moved together first, each substep, coarse to
 //! fine, so what is far moves as soon as what is near (sim/coarse.rs).
@@ -97,6 +98,17 @@ impl Poses {
     }
 
     /**
+     * How the points where `i` meets `j` have slid past each other, `i`'s
+     * past `j`'s, since the two were at `was` and turned so: across `n`.
+     */
+    fn slid(&self, was: (&[V3], &[Mat]), point: &Point, first: bool, (i, ri): (usize, V3), (j, rj): (usize, V3), n: V3) -> V3 {
+        let (mine, theirs) = if first { (0, 1) } else { (1, 0) };
+        let gone = |k: usize, r: V3, at: V3| sub(add(self.x[k], r, 1.0), add(was.0[k], apply(&was.1[k], at), 1.0));
+        let slid = sub(gone(i, ri, point.at[mine]), gone(j, rj, point.at[theirs]));
+        add(slid, n, -dot(slid, n))
+    }
+
+    /**
      * How easily a point `ri` from `i`'s centre and one `rj` from `j`'s
      * part along `n`, each as heavy as `w` says: along, and turning. And
      * how pushing `i` there along `n` turns it.
@@ -105,6 +117,56 @@ impl Poses {
         let (ci, cj) = (cross(ri, n), cross(rj, n));
         (ci, w[i] + dot(ci, apply(&self.easy[i], ci)) + w[j] + dot(cj, apply(&self.easy[j], cj)))
     }
+
+    /**
+     * The one thing a point held asks, of a bond or where two meet: a
+     * point `ri` from `i`'s centre is `gap` from where one `rj` from `j`'s
+     * holds it, and the gap is to close: as much as closes it, less as the
+     * hold is `soft`, and no harder than `limit`.
+     */
+    fn close(&self, w: &[f32], (i, ri): (usize, V3), (j, rj): (usize, V3), gap: V3, soft: f32, limit: f32) -> Option<Pull> {
+        let far = length(gap);
+        (far > 1e-9).then(|| {
+            let way = gap.map(|c| c / far);
+            let (ci, cj) = (cross(ri, way), cross(rj, way));
+            let turns = [apply(&self.easy[i], ci), apply(&self.easy[j], cj)];
+            Pull { way, hard: (far / (w[i] + dot(ci, turns[0]) + w[j] + dot(cj, turns[1]) + soft)).min(limit), turns }
+        })
+    }
+
+    /** Its twin, of turning: `i` is turned `off` from how `j` holds it, and that is to close. */
+    fn align(&self, i: usize, j: usize, off: V3, soft: f32) -> Option<Pull> {
+        let far = length(off);
+        (far > 1e-9).then(|| {
+            let way = off.map(|c| c / far);
+            let turns = [apply(&self.easy[i], way), apply(&self.easy[j], way)];
+            Pull { way: [0.0; 3], hard: far / (dot(way, turns[0]) + dot(way, turns[1]) + soft), turns }
+        })
+    }
+}
+
+/**
+ * What closing a gap asks of the two it is between: to be pulled together
+ * along `way`, so `hard`; and how being pulled so, as hard as one, turns
+ * each. The first is moved against the gap, the second with it.
+ */
+struct Pull {
+    way: V3,
+    hard: f32,
+    turns: [V3; 2],
+}
+
+impl Pull {
+    /** What it moves its first end by, or its second, one moved as easily as `w`: along, and turning. */
+    fn moves(&self, w: f32, second: bool) -> (V3, V3) {
+        let hard = if second { self.hard } else { -self.hard };
+        (self.way.map(|c| c * hard * w), self.turns[usize::from(second)].map(|c| c * hard))
+    }
+}
+
+/** `by`, along and turning, added to `sum`. */
+fn asked(sum: &mut (V3, V3), by: (V3, V3)) {
+    *sum = (add(sum.0, by.0, 1.0), add(sum.1, by.1, 1.0));
 }
 
 /** `each` of 0 to `n`, in order: on threads, by chunks of `least` at least; on this one, if they are one chunk. */
@@ -224,27 +286,27 @@ impl World {
                 edges[i].push(Edge { other, bond: id, first, pair: NONE });
             }
         }
-        // The pairs that may meet, and how much of their boxes each pair
-        // keeps apart: all, or as little as kept them apart as they were
-        // generated: what was born overlapping stays so, at rest, and
-        // nothing presses in a little more each step.
+        // The pairs that may meet, and how deep each pair was born in each
+        // other, as generated, unturned: the rest of the points they meet
+        // at. What was born overlapping stays so, at rest, and nothing
+        // presses in a little more each step.
         let mut meeting: Vec<(u32, u32, f32)> = Vec::with_capacity(pairs.len());
         for &(a, b) in &pairs {
             let (a, b) = (index(a, &mut ids), index(b, &mut ids));
             let (pa, pb) = (self.particle(ids[a as usize]), self.particle(ids[b as usize]));
             let born = |p: &crate::Particle| self.nodes.get(p.node as usize).map(|n| n.matter.centre);
-            let rest = match (born(pa), born(pb)) {
+            let deep = match (born(pa), born(pb)) {
                 (Some(ca), Some(cb)) if self.together(ids[a as usize], ids[b as usize]) => {
-                    (0..3).map(|i| ((ca[i] - cb[i]).abs() / f64::from(pa.half[i] + pb.half[i])) as f32).fold(0.0, f32::max).min(1.0)
+                    (0..3).map(|i| pa.half[i] + pb.half[i] - (ca[i] - cb[i]).abs() as f32).fold(f32::MAX, f32::min).max(0.0)
                 }
-                _ => 1.0,
+                _ => 0.0,
             };
             for (i, other, first) in [(a, b, true), (b, a, false)] {
                 if (i as usize) < awake {
                     edges[i as usize].push(Edge { other, bond: NONE, first, pair: meeting.len() as u32 });
                 }
             }
-            meeting.push((a, b, rest));
+            meeting.push((a, b, deep));
         }
         for e in &mut edges {
             e.sort_by_key(|e| (e.bond == NONE, e.other, e.bond));
@@ -275,7 +337,8 @@ impl World {
         // How easily each turns, the way it turns most easily: no more easily than this (Gershgorin's).
         let nimble: Vec<f32> = easy.iter().map(|e| e.iter().map(|row| row.iter().map(|x| x.abs()).sum()).fold(0.0, f32::max)).collect();
         let (threads, bonds) = (self.threads, &self.bonds);
-        let matter = coarse::Matter { awake, w: &w, nimble: &nimble, inertia: &turning, edges: &edges, bonds, h, substeps, threads };
+        let matter =
+            coarse::Matter { awake, w: &w, nimble: &nimble, inertia: &turning, mu: &mu, edges: &edges, bonds, h, substeps, threads };
         let fixed: Vec<Pos> = ids[..awake].iter().map(|&p| self.particle(p).pos).collect();
         let groups = coarse::Groups::new(&matter, &at, &fixed);
         for _ in 0..substeps {
@@ -295,26 +358,28 @@ impl World {
             // How fast each came, before anything held it.
             let (came, came_spin) = (v.clone(), spin.clone());
             // Where each pair meets, as they would go.
-            let solid = |i: u32, rest: f32| {
-                let i = i as usize;
-                Solid { x: at.x[i], turn: &at.turn[i], half: half[i].map(|h| h * rest), round: round[i] }
-            };
+            let solid =
+                |i: u32| Solid { x: at.x[i as usize], turn: &at.turn[i as usize], half: half[i as usize], round: round[i as usize] };
             let touches: Vec<Vec<Point>> = spread(threads, meeting.len(), 64, |k| {
-                let ((a, b, rest), mut points) = (meeting[k], Vec::new());
-                meet(solid(a, rest), solid(b, rest), &mut points);
+                let ((a, b, deep), mut points) = (meeting[k], Vec::new());
+                meet(solid(a), solid(b), &mut points);
+                // Each point's rest: the second's as deep in as the two were born.
+                points.retain_mut(|point| {
+                    point.at[1] = add(point.at[1], back(&at.turn[b as usize], point.normal), -deep);
+                    point.depth -= deep;
+                    point.depth > 0.0
+                });
                 points
             });
-            groups.correct(&matter, &mut at, &touches, &broken);
+            groups.correct(&matter, &mut at, (&prev, &prev_turn), &touches, &broken);
             at.frames(&easy);
             let (at_was, prev, prev_turn, came, came_spin) = (&at, &prev, &prev_turn, &came, &came_spin);
             let gather = |i: usize| -> (V3, Quat, bool) {
                 let at = at_was;
-                // What its bonds would move it by, along and turning, summed; and how many.
-                let (mut sum, mut turn, mut count) = ([0.0f32; 3], [0.0f32; 3], 0.0f32);
-                // And what the points it meets others at ask of it, summed over those that ask:
-                // to be pushed out, and to be held from sliding.
-                let (mut push, mut push_turn, mut pushes) = ([0.0f32; 3], [0.0f32; 3], 0.0f32);
-                let (mut rub, mut rub_turn, mut rubs) = ([0.0f32; 3], [0.0f32; 3], 0.0f32);
+                // What its bonds ask of it, along and turning, summed, and how many asks;
+                // and what the points it meets others at ask, and how many are pressed.
+                let (mut held, mut count) = (([0.0f32; 3], [0.0f32; 3]), 0.0f32);
+                let (mut met, mut pressed) = (([0.0f32; 3], [0.0f32; 3]), 0.0f32);
                 let mut grounded = false;
                 for (e, broken) in edges[i].iter().zip(&broken[i]) {
                     if broken.load(Relaxed) {
@@ -324,67 +389,44 @@ impl World {
                     if e.bond != NONE {
                         // As its first end sees it, by both.
                         let bond = bonds[e.bond as usize].as_ref().expect("a bond");
-                        let (a, b, side) = if e.first { (i, j, 1.0) } else { (j, i, -1.0) };
+                        let (a, b) = if e.first { (i, j) } else { (j, i) };
                         let (ra, rb, apart, off) = at.strain(bond, a, b);
-                        let (far, bent) = (length(apart), length(off));
-                        // Broken stretched, the two farther apart than they were, or bent.
-                        if length(sub(at.x[a], at.x[b])) - bond.rest > bond.strain * bond.rest || bent > bond.bend {
+                        // Broken where its point is pulled too far apart, the way the two lie, or bent too far.
+                        let lie = sub(at.x[b], at.x[a]);
+                        if -dot(apart, lie) > bond.strain * length(lie) || length(off) > bond.bend {
                             broken.store(true, Relaxed);
                             continue;
                         }
+                        // Its point held, and each turned as the other holds it: two asks. As points set
+                        // apart, with no turn of its own, a bond costs half again as much (README.md).
+                        let point = at.close(&w, (a, ra), (b, rb), apart, bond.compliance / (h * h), f32::MAX);
+                        for pull in [point, at.align(a, b, off, bond.twist / (h * h))].into_iter().flatten() {
+                            asked(&mut held, pull.moves(w[i], !e.first));
+                        }
                         count += 2.0;
-                        if far > 1e-9 {
-                            let n = apart.map(|c| c / far);
-                            let (ca, cb) = (cross(ra, n), cross(rb, n));
-                            let give = w[a] + dot(ca, apply(&at.easy[a], ca)) + w[b] + dot(cb, apply(&at.easy[b], cb));
-                            let lambda = -side * far / (give + bond.compliance / (h * h));
-                            sum = add(sum, n, lambda * w[i]);
-                            turn = add(turn, apply(&at.easy[i], if e.first { ca } else { cb }), lambda);
-                        }
-                        if bent > 1e-9 {
-                            let n = off.map(|c| c / bent);
-                            let (ta, tb) = (apply(&at.easy[a], n), apply(&at.easy[b], n));
-                            let lambda = -side * bent / (dot(n, ta) + dot(n, tb) + bond.twist / (h * h));
-                            turn = add(turn, if e.first { ta } else { tb }, lambda);
-                        }
                         continue;
                     }
                     for point in &touches[e.pair as usize] {
                         // Pressed in as they would have gone; still, unless groups have pushed them apart since (coarse.rs).
                         let (n, ri, rj, depth) = at.touch(i, j, point, e.first);
-                        let (ci, give) = at.give(&w, (i, ri), (j, rj), n);
-                        if depth > 0.0 {
-                            let came = -dot(n, sub(add(came[i], cross(came_spin[i], ri), 1.0), add(came[j], cross(came_spin[j], rj), 1.0)));
-                            if came > STRIKES && j >= awake && i != player {
-                                struck[j].store(true, Relaxed);
-                            }
-                            push = add(push, n, depth / give * w[i]);
-                            push_turn = add(push_turn, apply(&at.easy[i], ci), depth / give);
-                            pushes += 1.0;
+                        grounded |= i == player && n[1] > 0.6;
+                        // A point where two meet is held only pushed: its gap the way out, by how far it is in.
+                        let Some(push) = at.close(&w, (i, ri), (j, rj), n.map(|c| -c * depth.max(0.0)), 0.0, f32::MAX) else { continue };
+                        let came = -dot(n, sub(add(came[i], cross(came_spin[i], ri), 1.0), add(came[j], cross(came_spin[j], rj), 1.0)));
+                        if came > STRIKES && j >= awake && i != player {
+                            struck[j].store(true, Relaxed);
                         }
-                        if i == player || j == player {
-                            grounded |= i == player && n[1] > 0.6;
-                            continue;
+                        // And across, from sliding as it has this substep: no harder than it is pushed, times friction.
+                        let slid = at.slid((prev, prev_turn), point, e.first, (i, ri), (j, rj), n);
+                        let rub = at.close(&w, (i, ri), (j, rj), slid, 0.0, mu[i].min(mu[j]) * push.hard);
+                        for pull in [Some(push), rub].into_iter().flatten() {
+                            asked(&mut met, pull.moves(w[i], false));
                         }
-                        // Friction: of how the points slid past each other this substep, as hard as
-                        // they were pressed together, by groups or by these alone.
-                        let pressed = depth.max(point.depth) / give;
-                        let (mine, theirs) = if e.first { (0, 1) } else { (1, 0) };
-                        let gone = |k: usize, r: V3, at_k: V3| sub(add(at.x[k], r, 1.0), add(prev[k], apply(&prev_turn[k], at_k), 1.0));
-                        let slid = sub(gone(i, ri, point.at[mine]), gone(j, rj, point.at[theirs]));
-                        let tangent = add(slid, n, -dot(slid, n));
-                        let t = length(tangent);
-                        if t > 1e-9 {
-                            let (ci, give) = at.give(&w, (i, ri), (j, rj), tangent.map(|c| c / t));
-                            let k = (mu[i].min(mu[j]) * pressed * give / t).min(1.0);
-                            rub = add(rub, tangent, -k / give * w[i]);
-                            rub_turn = add(rub_turn, apply(&at.easy[i], ci), -k * t / give);
-                            rubs += 1.0;
-                        }
+                        pressed += 1.0;
                     }
                 }
                 let (mut x, mut by) = (at.x[i], [0.0; 3]);
-                for (along, turning, share) in [(sum, turn, RELAX / count), (push, push_turn, 1.0 / pushes), (rub, rub_turn, 1.0 / rubs)] {
+                for ((along, turning), share) in [(held, RELAX / count), (met, 1.0 / pressed)] {
                     if share.is_finite() {
                         (x, by) = (add(x, along, share), add(by, turning, share));
                     }
