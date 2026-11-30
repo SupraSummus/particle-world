@@ -32,7 +32,7 @@ roof tiles' centre of mass is near the house's middle, not on its roof.
 How a coarse particle shows more than one colour is left open.
 One relation: points of two particles held together, up to a limit.
 A bond holds three points of each for good,
-and breaks where one is pulled too far apart;
+and breaks where one is pulled harder than it bears;
 where two meet, points are held only pushed,
 and from sliding no harder than they are pushed, times friction.
 One solver, XPBD, in substeps of one iteration each
@@ -97,8 +97,8 @@ and ground woken under a felled tree woke the ground around it, without end.
 its gap is to close (`close` in `src/sim.rs`),
 by as much as closes it, less as the hold gives,
 and no harder than its limit.
-A bond's point asks it of all its gap, however hard,
-and the bond breaks where it is pulled too far apart.
+A bond's point asks it of all its gap,
+no harder than it bears, and a bond that asks as hard is broken.
 Where two meet, a point asks it the way out, by how far in it is,
 and pulled apart asks nothing;
 and across, by how far it slid this substep,
@@ -106,8 +106,9 @@ no harder than it is pushed out, times friction.
 A bond holds three points, set apart, and so holds each turned as the other,
 with no ask of turning.
 Groups ask of a point what particles do, by the same function.
-A bond's limit is on how far its points are, a contact's on how hard one is pushed:
-the one place the relation is two still (what was found, three points).
+Both limits are on how hard, and `close` keeps both:
+past its own a contact's point slides, and a bond breaks
+(what was found, what a bond carries).
 
 **The solver is local.**
 Its iterations are Jacobi's, not Gauss–Seidel's, and gathered:
@@ -209,7 +210,7 @@ and a generator says nothing of stiffness.
 It holds three points round the rod's middle, in each one's frame, together,
 as far out as a square rod's sides bear it bent:
 it gives pulled and bent as the rod would,
-and breaks where a point is pulled apart as far as the rod would bear stretched.
+and breaks where a point is pulled as hard as a third of the rod bears, any way.
 Bonds kept only distances, and two particles bonded hinged:
 a leaf held by two bonds swung on them, and kept its neighbours from sleeping.
 Pieces hold where their boxes touch across a face or an edge, or overlap,
@@ -603,7 +604,7 @@ flew apart as it struck the ground:
   of where the step leaves its ends, so two are held by it or meet, always.
   Pushed at 8 to 24 m/s the post lies
   (`a_post_struck_hard_lies_and_makes_no_energy` in `src/tests.rs`).
-- Bonds break by where a substep leaves their ends, not by what they carry:
+- Bonds broke by where a substep left their ends, not by what they carried:
   right after the strike 87 broke at 10 substeps a step and 8 at 20;
   judged once a step, 44.
   This did not make the energy.
@@ -647,19 +648,38 @@ so which of their boxes touch is the same in the last three rows.
   and a post struck has nine times its energy.
   Long bonds hid this by being many.
   "As one iteration takes it to be" is a tuning by another name.
-- **A bond's limit cannot be on how hard**, as a contact's is.
-  Worked out, not tried.
-  How hard a point is pulled (`hard` in `close`) is what closes its gap
-  in one substep, by how heavy the two are, not what the bond carries:
-  1 mm between two sites of wood asks 2000 N, and wood that wide bears 25 MN.
-  Such a limit would break coarse matter before fine,
-  and less with more substeps.
 - **One mean over all that is asked**, written anew:
   each ask shared by as many as are asked of the end asked the more.
   The tree of two particles sleeps under it, on the old solver too:
   what kept it rocking was not the post's energy.
   Not kept: matter is softer by the 1.5 times not taken,
   the slab slides 5% far, and a floor sags 5.9 cm.
+
+### What a bond carries
+
+A house's wall cut away under its roof, all its length, 1.5 m high, stood,
+and whether it should could not be told:
+a bond broke where a point was pulled too far apart, 2% for stone.
+
+- **How far a bond gives is the substep's, not the stone's.**
+  The cut house sags 10.8 cm at 5 substeps a step, 3.2 at 10 and 0.6 at 20.
+  Strengths were a thousand times the world's to make up for it.
+- **How hard a point is asked is what its bond carries**, at rest, about
+  (`hard` in `close`, over the substep squared).
+  A post's bonds through a level, summed, carry 0.56 to 0.80
+  of what stands over it, at 5, 10 and 20 substeps a step
+  (`a_posts_bonds_carry_what_stands_on_them`).
+  Why not all of it was not found.
+- **Kept: a bond's limit is on how hard**, as friction's, and `close` keeps it.
+  Strengths are in pascals: stone's and wood's the world's, about.
+  Leaves' is not: a crown held to a trunk by one bond
+  broke off as the two fell, at 0.15 MPa, and holds at 0.5.
+- **Pulled any way**: stretched, bent, sheared and crushed alike.
+  What is crushed should then meet, and be held pushed: nothing was crushed yet.
+  A church, the bridge and a house woken break nowhere.
+- **The house stands, by the numbers.**
+  The bond asked the hardest carries 0.14 of what it bears, and cut, 0.19,
+  both in the roof: a slab of tile as strong as the walls.
 
 ### Heat
 
@@ -738,7 +758,7 @@ A second quantity, to see what "one relation between neighbours" bears
   in cells for fine particles alone,
   two coarse ones cost 1.4 ms a step to find each other, for 0.07 ms.
 - Bonds that broke sheared let a push shear a post through:
-  they break stretched and bent.
+  they broke stretched and bent, while their limit was on how far.
 - Corners of boxes side by side, as wide, lie on each other's sides,
   give or take rounding:
   missed, unturned ground was held by one point or none, and fell.
@@ -833,8 +853,13 @@ Not tried again since: some may no longer hold.
 - **Boxes born overlapping**, coarse and turned: the rule is of them unturned.
 - **Bonds give back all they take**, so a coarse tree bounces
   where a fine one's leaves give.
-- **A bond's limit is on how far, a contact's on how hard**
-  (what was found, three points).
+- **A house's wall cut away under its roof stands**
+  (what was found, what a bond carries):
+  its roof is one slab, and tiles lie loose on timber.
+- **Stone is as strong crushed as pulled**, and leaves nearly as strong as stone.
+- **Whether matter is as strong coarse as fine** was not measured.
+- **Groups know no limit of a bond's**: they ask of it however hard,
+  for the step it breaks in.
 - **Groups are made anew each step** (`src/sim/coarse.rs`),
   though while matter settles they hardly change.
   Kept, a step would cost a fiftieth less (what was found, three points):

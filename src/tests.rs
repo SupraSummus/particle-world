@@ -303,6 +303,31 @@ fn the_bridge_woken_stands_as_it_was_built() {
     stands(valley_at(&[[x, y + 2.0, z]]), valley.bridge.id, 0.09);
 }
 
+/**
+ * What a post's bonds carry through a level is what stands over it, about, whether substeps are long or short:
+ * what a limit on how hard rests on (README.md).
+ */
+#[test]
+fn a_posts_bonds_carry_what_stands_on_them() {
+    for substeps in [5, 10, 20] {
+        let mut world = post();
+        let q = world.particles.iter().position(|p| p.as_ref().is_some_and(|p| thing(&world, p) == ID)).expect("the post");
+        world.wake(q as u32, u32::MAX);
+        for _ in 0..50 {
+            world.step(1.0 / 60.0, substeps);
+        }
+        for level in [0.5, 2.0] {
+            let over = |p: u32| metres(world.particle(p).pos)[1] > BASE + level;
+            let weight: f32 = of_post(&world).iter().filter(|p| metres(p.pos)[1] > BASE + level).map(|p| p.mass * 9.81).sum();
+            let through = (0..world.bonds.len()).filter_map(|id| world.bonds[id].as_ref().map(|b| (id as u32, over(b.a), over(b.b))));
+            let up = |(id, a, b): (u32, bool, bool)| world.carried(id, 1.0 / 60.0 / substeps as f32)[1] * (f32::from(a) - f32::from(b));
+            let carried = through.map(up).sum::<f32>() / weight;
+            eprintln!("a post's bonds, {substeps} substeps, {level} m up: carry {carried:.2} of the {weight:.0} N over them");
+            assert!(carried > 0.5 && carried < 0.9, "what stands on them: {carried}");
+        }
+    }
+}
+
 /** Where the thing a test moves stands, on flat ground. */
 const STANDS: [f64; 3] = [BASE + 5.0, BASE, BASE + 5.0];
 const TREE: u32 = 9;
