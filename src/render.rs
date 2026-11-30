@@ -1,4 +1,4 @@
-//! What one sees: every particle its box (render.wgsl), its place made
+//! What one sees: every particle its box, turned as it is (render.wgsl), its place made
 //! relative to the eye in fixed point before it becomes a float.
 
 use bytemuck::{Pod, Zeroable};
@@ -9,6 +9,7 @@ use particles::{FINEST, Pos, World, delta};
 struct Instance {
     at: [f32; 3],
     half: [f32; 3],
+    turn: [f32; 4],
     color: u32,
 }
 
@@ -105,7 +106,7 @@ impl Renderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Uint32];
         let buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: size_of::<Instance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -170,7 +171,7 @@ impl Renderer {
             let [r, g, b] = p.material.props().color;
             let k = 0.85 + 0.3 * p.shade as f32 / 255.0;
             let c = |v: u8| (v as f32 * k).min(255.0) as u32;
-            instances.push(Instance { at, half: p.half, color: c(r) | c(g) << 8 | c(b) << 16 | 255 << 24 });
+            instances.push(Instance { at, half: p.half, turn: p.turn, color: c(r) | c(g) << 8 | c(b) << 16 | 255 << 24 });
         }
         self.drawn = instances.len();
         if instances.len() > self.capacity {
