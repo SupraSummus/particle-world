@@ -107,12 +107,8 @@ pub trait Piece: Send + Sync {
     fn hidden(&self) -> bool {
         false
     }
-    /** How far apart its box and another's may be and hold, m. */
-    fn reach(&self) -> f64 {
-        0.0
-    }
-    /** Whether it, `mine` as weighed, holds to `other`, their particles' boxes `gap` apart: how much, their materials say. */
-    fn holds(&self, _mine: &Matter, _other: &Matter, _gap: f64) -> bool {
+    /** Whether it, `mine` as weighed, holds to `other`, their particles' boxes touching: how much, their materials say. */
+    fn holds(&self, _mine: &Matter, _other: &Matter) -> bool {
         false
     }
 }

@@ -207,24 +207,20 @@ impl Particle {
 }
 
 /**
- * A bond holds two particles as they were to each other when bonded: a
- * point of each, midway between them, together, and each turned as the
- * other is. It gives as a rod would, pulled and bent, and breaks pulled or
- * bent too far.
+ * A bond holds two particles as they were to each other when bonded:
+ * three points of each together, round the middle of a rod between them,
+ * on its sides. It gives as the rod would, pulled and bent, and breaks
+ * where a point is pulled too far apart: stretched, or bent.
  */
 pub struct Bond {
     pub a: u32,
     pub b: u32,
-    /** Where it holds, in each one's frame. */
-    pub at: [V3; 2],
-    /** How `b` is turned in `a`'s frame. */
-    pub turn: Quat,
-    /** How much it gives pulled, m/N, and bent, rad/(N m). */
+    /** The points it holds, each in each one's frame. */
+    pub at: [[V3; 2]; 3],
+    /** How much a point gives pulled, m/N. */
     pub compliance: f32,
-    pub twist: f32,
-    /** How far it stretches before it breaks, m, and how far it bends, rad. */
+    /** How far a point is pulled apart before the bond breaks, m. */
     pub strain: f32,
-    pub bend: f32,
 }
 
 /** A node of the tree of matter: a piece, as weighed, its parts once split, else its particle. */
@@ -469,18 +465,18 @@ impl World {
         let give = (1.0 / ma.stiffness + 1.0 / mb.stiffness) / 2.0;
         let area = across(pa).min(across(pb));
         let strain = ma.strength.min(mb.strength) * give * rest;
-        let bond = Bond {
-            a,
-            b,
-            at: [pa.local(d.map(|x| -x / 2.0)), pb.local(d.map(|x| x / 2.0))],
-            turn: turn::mul(turn::inverse(pa.turn), pb.turn),
-            compliance: rest / area * give,
-            // A square rod's second moment of area is its area squared over 12.
-            twist: rest / (area * area / 12.0) * give,
-            strain,
-            // Bent, its outer side is stretched by half its width for each radian.
-            bend: strain / (area.sqrt() / 2.0),
-        };
+        // Round its middle, as far out as holds it bent as a square rod is: its second moment of area is its area squared over
+        // 12, and three points a third of it each, r from its middle, have half its area times r squared.
+        let along = d.map(|x| x / rest);
+        let least = (0..3).min_by(|&i, &j| along[i].abs().total_cmp(&along[j].abs())).expect("an axis");
+        let side = turn::cross(along, std::array::from_fn(|i| f32::from(u8::from(i == least))));
+        let side = side.map(|x| x / length(side) * (area / 6.0).sqrt());
+        let other = turn::cross(along, side);
+        let at = [(1.0, 0.0), (-0.5, 0.75f32.sqrt()), (-0.5, -(0.75f32.sqrt()))].map(|(c, s)| {
+            let out = turn::add(side.map(|x| x * c), other, s);
+            [pa.local(turn::add(out, d, -0.5)), pb.local(turn::add(out, d, 0.5))]
+        });
+        let bond = Bond { a, b, at, compliance: 3.0 * rest / area * give, strain };
         let id = match self.free_bonds.pop() {
             Some(i) => {
                 self.bonds[i as usize] = Some(bond);
@@ -537,7 +533,8 @@ impl World {
     }
 
     /**
-     * Whether `p` and `q` hold together, as each one's piece says: held by
+     * Whether `p` and `q` hold together: their boxes touch across a face
+     * or an edge, or overlap, and each one's piece says. Held by
      * either, they are bonded; by both, they are of one piece of matter,
      * and move together. Roots hold to the ground, the ground to nothing:
      * a tree is anchored, and the ground is not of it.
@@ -549,11 +546,14 @@ impl World {
         if !self.together(p, q) {
             return [false; 2];
         }
-        // As generated: unturned.
-        let d = [0, 1, 2].map(|i| (a.matter.centre[i] - b.matter.centre[i]) as f32);
-        let half = [0, 1, 2].map(|i| self.particle(p).half[i] + self.particle(q).half[i]);
-        let gap = f64::from(outside(d, half));
-        [a.piece.holds(&a.matter, &b.matter, gap), b.piece.holds(&b.matter, &a.matter, gap)]
+        // As generated, unturned: how far their boxes overlap, along each axis. Apart along none, within a
+        // centimetre, and overlapping along one at least: touching across a face or an edge, not at a corner alone.
+        let over =
+            [0, 1, 2].map(|i| self.particle(p).half[i] + self.particle(q).half[i] - (a.matter.centre[i] - b.matter.centre[i]).abs() as f32);
+        if over.iter().any(|&o| o < -0.01) || over.iter().all(|&o| o < 0.01) {
+            return [false; 2];
+        }
+        [a.piece.holds(&a.matter, &b.matter), b.piece.holds(&b.matter, &a.matter)]
     }
 
     /**
@@ -575,12 +575,10 @@ impl World {
         off(a, b, by).max(off(b, a, by.map(|x| -x))) < lod::TOGETHER
     }
 
-    /** Those never woken that hold to `p` or it to them, as generated: near it, touching or within its piece's reach. */
+    /** Those never woken that hold to `p` or it to them, as generated. */
     fn holders(&self, p: u32) -> Vec<u32> {
-        let node = &self.nodes[self.particle(p).node as usize];
-        let reach = self.particle(p).reach() + node.piece.reach() as f32 + 0.01;
         let mut near = Vec::new();
-        self.near(self.particle(p).pos, reach, |q| near.push(q));
+        self.near(self.particle(p).pos, self.particle(p).reach() + 0.01, |q| near.push(q));
         near.retain(|&q| q != p && !self.particle(q).woken && self.holding(p, q).contains(&true));
         near
     }

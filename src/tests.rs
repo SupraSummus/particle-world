@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::forest::{BASE, Rolling, Tree, Trees, whole};
 use crate::generator::{Matter, Piece, together};
-use crate::thing::{Frame, Many, Region, Scatter, Shape, Thing, touching};
+use crate::thing::{Frame, Many, Region, Scatter, Shape, Thing};
 use crate::turn::{about, apply, dot, matrix, sub};
 use crate::{FINEST, Material, World, delta, fixed, metres, moved, outside};
 
@@ -211,7 +211,8 @@ fn a_tree_woken_stands_as_it_was_generated() {
         moved.map(|((_, a), (_, b))| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max)
     };
     // Born with its bonds at rest, it sags under its weight once woken: a
-    // little; a clump of leaves at its crown's edge, held by a corner, hangs.
+    // little; a clump of leaves at its crown's edge, held by an edge, hangs.
+    eprintln!("a tree woken: its wood moved {:.4} m at most, its leaves {:.4}", moved(Material::Wood), moved(Material::Leaves));
     assert!(moved(Material::Wood) < 0.05, "its trunk stands: {:.3} m", moved(Material::Wood));
     assert!(moved(Material::Leaves) < 1.0, "its leaves hang: {:.3} m", moved(Material::Leaves));
     assert_eq!(world.awake.len(), 1, "and it sleeps again");
@@ -278,6 +279,7 @@ fn stands(mut world: World, id: u32, most: f64) {
     let after = of(&world);
     assert_eq!(before.len(), after.len(), "none of it broke off");
     let moved = before.iter().zip(&after).map(|(a, b)| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max);
+    eprintln!("a thing woken, {} particles, {} bonds: moved {moved:.4} m at most", before.len(), world.bond_count());
     assert!(moved < most, "it stands: moved {moved:.3} m");
     assert_eq!(world.awake.len(), 1, "and sleeps again");
 }
@@ -287,16 +289,16 @@ fn a_house_woken_stands_as_it_was_built() {
     let valley = crate::valley::Valley::new(1);
     let house = valley.houses.iter().find(|h| h.wall > 5.0 && h.tower.is_none()).expect("a house of two storeys");
     let [x, y, z] = house.frame.origin;
-    // Its floor and roof sag by millimetres.
-    stands(valley_at(&[[x, y + 2.0, z]]), house.id, 0.03);
+    // Its floor and roof sag by centimetres: groups take a bond to be no stiffer than an iteration does (README.md).
+    stands(valley_at(&[[x, y + 2.0, z]]), house.id, 0.06);
 }
 
 #[test]
 fn the_bridge_woken_stands_as_it_was_built() {
     let valley = crate::valley::Valley::new(1);
     let [x, y, z] = valley.bridge.frame.origin;
-    // Its middle too, many bonds from its ends: groups carry it (sim/coarse.rs).
-    stands(valley_at(&[[x, y + 2.0, z]]), valley.bridge.id, 0.03);
+    // Its middle too, many bonds from its ends: groups carry it (sim/coarse.rs), sagging.
+    stands(valley_at(&[[x, y + 2.0, z]]), valley.bridge.id, 0.09);
 }
 
 /** Where the thing a test moves stands, on flat ground. */
@@ -450,8 +452,8 @@ impl Shape for Block {
     fn thing(&self) -> u32 {
         TREE
     }
-    fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool {
-        other.thing == mine.thing && touching(gap)
+    fn holds(&self, mine: &Matter, other: &Matter) -> bool {
+        other.thing == mine.thing
     }
 }
 
@@ -511,7 +513,7 @@ fn kicked(block: Block, fine: bool, [along, turning, about]: Kick, seconds: f64)
  * What moves coarsely moves as it should, and as its parts do: a block of
  * wood, as one particle and split to its finest, a hundred or so, in
  * cases each with an answer worked out by hand. Within 3% of it; but that
- * toppled, a block of many particles lies 4.5% far, which is not checked
+ * toppled, a block of many particles lies 4% far, which is not checked
  * of it (README.md).
  */
 #[test]
@@ -655,8 +657,7 @@ fn energy(world: &World) -> f64 {
 }
 
 /**
- * A post held together where its sites touch, by no long bonds, struck
- * hard at its top: it falls and lies, most of its bonds whole, and no
+ * A post struck hard at its top: it falls and lies, most of its bonds whole, and no
  * energy is made. It flew apart, its pieces at 50 m/s (README.md).
  */
 #[test]
@@ -679,11 +680,11 @@ fn a_post_struck_hard_lies_and_makes_no_energy() {
         fastest = its.iter().map(|&p| crate::turn::length(world.particle(p).vel)).fold(fastest, f32::max);
     }
     let high = its.iter().map(|&p| metres(world.particle(p).pos)[1] - STANDS[1]).fold(f64::MIN, f64::max);
+    let low = its.iter().map(|&p| metres(world.particle(p).pos)[1] - STANDS[1]).fold(f64::MAX, f64::min);
     let broken = bonds.saturating_sub(world.bond_count());
-    eprintln!(
-        "struck, {struck:.0} J: at most {most:.0} J, its fastest {fastest:.1} m/s; {broken} of {bonds} bonds broken, its top {high:.2} m up"
-    );
-    assert!(high < 1.5, "it lies: its top {high:.2} m up");
+    eprint!("struck, {struck:.0} J: at most {most:.0} J, its fastest {fastest:.1} m/s; {broken} of {bonds} bonds broken; ");
+    eprintln!("it lies from {low:.3} m up to {high:.3}");
+    assert!(high < 1.5 && low > 0.1, "it lies on the ground: from {low:.3} m up to {high:.3}");
     assert!(most < struck * 1.1 && fastest < 20.0, "no energy is made: {most:.0} J of {struck:.0}, {fastest:.1} m/s");
     assert!(broken * 4 < bonds, "most of its bonds hold: {broken} of {bonds} broken");
 }

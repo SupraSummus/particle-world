@@ -1,7 +1,7 @@
 //! The physics: what is awake moves and turns, by one solver (XPBD), in
 //! substeps of one iteration each. Bonds hold particles as they were to
-//! each other, as stiff as their compliance lets them, and break stretched
-//! or bent too far; contacts keep particles' boxes apart where they meet
+//! each other, three points of each together, as stiff as their compliance
+//! lets them, and break where a point is pulled too far apart; contacts keep particles' boxes apart where they meet
 //! (sim/meet.rs), with friction. What a point held asks, of either, is
 //! one thing (Poses::close). What is asleep is fixed: it bears
 //! what is awake on it. A particle still long enough, among neighbours as still, sleeps again.
@@ -75,15 +75,21 @@ impl Poses {
     }
 
     /**
-     * How the bond of `a` and `b`, its first and its second, is strained:
-     * from each one's centre to where it holds, how far `a`'s point is from
-     * `b`'s, and how `b` would turn to be turned as `a` holds it. What
-     * particles and groups alike settle.
+     * How the bond of `a` and `b`, its first and its second, is strained,
+     * at each point it holds: from each one's centre to the point, and how
+     * far `a`'s is from `b`'s. What particles and groups alike settle.
      */
-    fn strain(&self, bond: &Bond, a: usize, b: usize) -> (V3, V3, V3, V3) {
-        let (ra, rb) = (apply(&self.turn[a], bond.at[0]), apply(&self.turn[b], bond.at[1]));
-        let apart = sub(add(self.x[a], ra, 1.0), add(self.x[b], rb, 1.0));
-        (ra, rb, apart, angle(mul(mul(self.q[a], bond.turn), inverse(self.q[b]))))
+    fn strain(&self, bond: &Bond, a: usize, b: usize) -> [(V3, V3, V3); 3] {
+        bond.at.map(|[pa, pb]| {
+            let (ra, rb) = (apply(&self.turn[a], pa), apply(&self.turn[b], pb));
+            (ra, rb, sub(add(self.x[a], ra, 1.0), add(self.x[b], rb, 1.0)))
+        })
+    }
+
+    /** Whether the bond of `a` and `b` is broken: a point of it pulled too far apart, the way the two lie. */
+    fn broken(&self, bond: &Bond, a: usize, b: usize) -> bool {
+        let lie = sub(self.x[b], self.x[a]);
+        self.strain(bond, a, b).iter().any(|&(_, _, apart)| -dot(apart, lie) > bond.strain * length(lie))
     }
 
     /**
@@ -131,16 +137,6 @@ impl Poses {
             let (ci, cj) = (cross(ri, way), cross(rj, way));
             let turns = [apply(&self.easy[i], ci), apply(&self.easy[j], cj)];
             Pull { way, hard: (far / (w[i] + dot(ci, turns[0]) + w[j] + dot(cj, turns[1]) + soft)).min(limit), turns }
-        })
-    }
-
-    /** Its twin, of turning: `i` is turned `off` from how `j` holds it, and that is to close. */
-    fn align(&self, i: usize, j: usize, off: V3, soft: f32) -> Option<Pull> {
-        let far = length(off);
-        (far > 1e-9).then(|| {
-            let way = off.map(|c| c / far);
-            let turns = [apply(&self.easy[i], way), apply(&self.easy[j], way)];
-            Pull { way: [0.0; 3], hard: far / (dot(way, turns[0]) + dot(way, turns[1]) + soft), turns }
         })
     }
 }
@@ -387,14 +383,13 @@ impl World {
                         // As its first end sees it, by both.
                         let bond = bonds[e.bond as usize].as_ref().expect("a bond");
                         let (a, b) = if e.first { (i, j) } else { (j, i) };
-                        let (ra, rb, apart, off) = at.strain(bond, a, b);
-                        // Its point held, and each turned as the other holds it: two asks. As points set
-                        // apart, with no turn of its own, a bond costs half again as much (README.md).
-                        let point = at.close(&w, (a, ra), (b, rb), apart, bond.compliance / (h * h), f32::MAX);
-                        for pull in [point, at.align(a, b, off, bond.twist / (h * h))].into_iter().flatten() {
-                            asked(&mut held, pull.moves(w[i], !e.first));
+                        // Its three points held: three asks.
+                        for (ra, rb, apart) in at.strain(bond, a, b) {
+                            if let Some(pull) = at.close(&w, (a, ra), (b, rb), apart, bond.compliance / (h * h), f32::MAX) {
+                                asked(&mut held, pull.moves(w[i], !e.first));
+                            }
                         }
-                        count += 2.0;
+                        count += 3.0;
                         continue;
                     }
                     for point in &touches[e.pair as usize] {
@@ -461,14 +456,11 @@ impl World {
             }
             at.frames(&easy);
         }
-        // A bond is broken where the step leaves its point pulled too far apart, the way the two lie, or the two bent too far: each
-        // once, by its first end, or its awake one.
+        // A bond is broken as the step leaves it: each judged once, by its first end, or its awake one.
         let held = edges.iter().enumerate().flat_map(|(i, e)| e.iter().map(move |e| (i, e)));
         let strained = held.filter(|(_, e)| e.bond != NONE && (e.first || e.other as usize >= awake)).filter(|&(i, e)| {
             let (bond, j) = (bonds[e.bond as usize].as_ref().expect("a bond"), e.other as usize);
-            let (a, b) = if e.first { (i, j) } else { (j, i) };
-            let ((_, _, apart, off), lie) = (at.strain(bond, a, b), sub(at.x[b], at.x[a]));
-            -dot(apart, lie) > bond.strain * length(lie) || length(off) > bond.bend
+            if e.first { at.broken(bond, i, j) } else { at.broken(bond, j, i) }
         });
         let gone: Vec<u32> = strained.map(|(_, e)| e.bond).collect();
         self.grounded = grounded;
@@ -585,25 +577,6 @@ impl World {
         }
         taken.sort_unstable();
         taken.dedup();
-        // And the long bonds through what is taken away.
-        let mut across = Vec::new();
-        for &q in &self.awake {
-            for &id in &self.particle(q).bonds {
-                let Some(bond) = &self.bonds[id as usize] else { continue };
-                let (a, b) = (self.particle(bond.a).pos, self.particle(bond.b).pos);
-                let through = |t: &crate::Particle| {
-                    let (a, b) = (t.local(delta(a, t.pos)), t.local(delta(b, t.pos)));
-                    let (from, to) = within(a, sub(b, a), t.half);
-                    from.max(0.0) <= to.min(1.0)
-                };
-                if taken.iter().any(|&t| through(self.particle(t))) {
-                    across.push(id);
-                }
-            }
-        }
-        for id in across {
-            self.sever(id);
-        }
         for q in taken {
             let node = self.particle(q).node;
             if node != NONE {

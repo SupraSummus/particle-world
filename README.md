@@ -31,8 +31,8 @@ Matter of two colours in one piece is not two particles overlapping:
 roof tiles' centre of mass is near the house's middle, not on its roof.
 How a coarse particle shows more than one colour is left open.
 One relation: points of two particles held together, up to a limit.
-A bond holds a point of each for good, and each turned as the other,
-and breaks stretched or bent too far;
+A bond holds three points of each for good,
+and breaks where one is pulled too far apart;
 where two meet, points are held only pushed,
 and from sliding no harder than they are pushed, times friction.
 One solver, XPBD, in substeps of one iteration each
@@ -103,9 +103,11 @@ Where two meet, a point asks it the way out, by how far in it is,
 and pulled apart asks nothing;
 and across, by how far it slid this substep,
 no harder than it is pushed out, times friction.
-That a bond holds each turned as the other is the same ask, of turning
-(`align`).
+A bond holds three points, set apart, and so holds each turned as the other,
+with no ask of turning.
 Groups ask of a point what particles do, by the same function.
+A bond's limit is on how far its points are, a contact's on how hard one is pushed:
+the one place the relation is two still (what was found, three points).
 
 **The solver is local.**
 Its iterations are Jacobi's, not Gauss–Seidel's, and gathered:
@@ -140,11 +142,12 @@ A group moves as a rigid piece, and turns, its particles with it.
 A particle bonded to none is of no group, and settles its own:
 moved by a group of one, loose ground was thrown out of what it was pressed into.
 A bond is to a group what it is to its particles:
-a point of each held together, and each turned as the other,
+three points of each held together,
 strained as far (`strain` in `src/sim.rs`),
-and as stiff as one iteration takes it to be to the two,
+and each as stiff as one iteration takes it to be to the two,
 along the line between them and across it:
-stiffer, the two pulled toward different rests, and fed the motion energy.
+stiffer, the two pulled toward different rests, and fed the motion energy
+(and floors sag by it: what was found, three points).
 It was a rod between the two to a group, as bonds were before particles turned:
 one bond, two laws.
 A contact only pushes, and a linear system does not know that:
@@ -185,7 +188,7 @@ to its finest, where the walker chops and pushes,
 or a tree as its first parts, a trunk and a crown, which then fall as two particles.
 The engine knows no bodies; what moves together is what holds together.
 Two pieces near each other hold if either one's says so,
-their boxes touching or near, and are then bonded;
+their boxes touching, and are then bonded;
 if both say so, they are of one piece of matter, and wake together.
 Whether they hold is judged as they were generated:
 judged as they are, leaves hanging from their clumps slept on
@@ -203,15 +206,17 @@ as wide as the narrower box across it, half of each material,
 as strong as the weaker (`bond` in `src/lib.rs`):
 so matter is as stiff and as strong coarse as fine,
 and a generator says nothing of stiffness.
-It holds a point midway between the two, in each one's frame, together,
-and each turned as the other is:
+It holds three points round the rod's middle, in each one's frame, together,
+as far out as a square rod's sides bear it bent:
 it gives pulled and bent as the rod would,
-and breaks stretched or bent as far as the rod's side would bear.
-Bonds kept only distances, and two particles bonded hinged:
+and breaks where a point is pulled apart as far as the rod would bear stretched.
+It held one point, and each turned as the other, by an ask of turning,
+with a limit of its own bent;
+before that only a distance, and two particles bonded hinged:
 a leaf held by two bonds swung on them, and kept its neighbours from sleeping.
-Trees hold together where their sites touch,
-across faces, edges and corners,
-and their wood holds to the ground it touches.
+Pieces hold where their boxes touch across a face or an edge, or overlap,
+if the generator says: not at a corner alone.
+Trees hold together so, and their wood to the ground it touches.
 Touching was judged by spheres as large as pieces,
 and a coarse piece of a trunk touched none of the fine ones beside it,
 so half a tree woke.
@@ -374,22 +379,24 @@ Particles can be held to equalities instead
    its particles within `TOGETHER` of where they lay.
    Checked on a post, swayed and then fallen.
    Swayed, far off it is one particle of 192,
-   its centre of mass within 0.3 mm, and back, its particles lie within 0.5 mm.
-   Fallen, it broke in 9 places, and is 9 particles far off;
-   back, they lie within 4 mm
-   (33 places, while bonds broke in a substep: what was found).
+   its centre of mass within 0.6 mm, and back, its particles lie within 1 mm.
+   Fallen, it broke nowhere, and is one particle far off;
+   back, they lie within 0.2 mm.
+   (It broke in 33 places while bonds broke in a substep,
+   in 9 judged once a step, and in none held by three points.)
    In motion too: a block thrown up turning,
    split to its finest in flight, 108 particles, and merged again,
    keeps its momentum, its angular momentum and its energy of motion
    within a millionth split;
-   merged, its momentum as well, its angular momentum within 0.012%
+   merged, its momentum as well, its angular momentum within 0.008%
    (merged level by level, in floats),
-   and its energy but what its parts had moving past each other, 3 millionths.
+   and its energy within 0.008%, more:
+   turning, its bonds give, and merged it has the generator's inertia again.
 6. **What moves coarsely moves as it should, and as its parts do.**
    Checked on a block, thrown, turning, sliding and toppled,
    against answers worked out by hand (below):
    one particle within 3% of them,
-   and many too, but where it lies toppled, 4.5% far.
+   and many too, but where it lies toppled, 4% far.
 
 **Inertia adds up where the generator's does.**
 A piece says its inertia, about its centre of mass, as it says its mass,
@@ -449,13 +456,15 @@ a hundred or so, set moving four ways, each with an answer by hand
 |---|---|---|---|
 | thrown up at 5 m/s, how high it goes | 1.274 m | 1.252 | 1.252 |
 | and when it is down again | 1.019 s | 1.017 | 1.017 |
-| thrown up turning at 2 rad/s, how far it has turned in 0.5 s | 1.000 rad | 0.989 | 0.981 |
-| sliding at 3 m/s, how far it goes | 0.765 m | 0.748 | 0.759 |
+| thrown up turning at 2 rad/s, how far it has turned in 0.5 s | 1.000 rad | 0.989 | 0.977 |
+| sliding at 3 m/s, how far it goes | 0.765 m | 0.748 | 0.785 |
 | toppled over an edge at 1 rad/s, when it lies | 1.176 s | 1.183 | 1.183 |
-| and where its middle lies | 1.875 m | 1.906 | 1.959 |
+| and where its middle lies | 1.875 m | 1.906 | 1.950 |
 
 - **One particle moves as it should**, within 3%.
-- **Many particles do too**, but that toppled, it lies 4.5% far.
+- **Many particles do too**, but that toppled, it lies 4% far.
+  (Held by a point and a turn, and by long bonds:
+  0.981 rad, 0.759 m, 1.959 m; the rest the same.)
   They slid three times as far, 2.373 m, and toppled lay at 2.217:
   groups carry most of what presses matter on what it lies on,
   and pushed it out with no friction,
@@ -508,10 +517,11 @@ What held, and what stood in the way.
   It does: all tests pass,
   and toppled, the block of many lies 2.5% far, not 4.5%.
   `Bond` loses its turn, and how it gives and breaks bent.
-  Not kept, for what it costs:
+  Not kept then, for what it costs:
   a felled tree, 3650 awake, 83 ms a step for 53.
   A bond is then three asks, by both its ends,
   where a point and a turn are two, and the turn's the cheaper.
+  Kept since, with fewer bonds (below).
 - **One mean over all that is asked of a particle**, bonds' and contacts',
   each weighed by how much it asks, and nothing taken more than once
   (no 1.5 times).
@@ -538,10 +548,9 @@ What held, and what stood in the way.
   its pieces at 50 m/s.
   With bonds as three points, the post falls and lies,
   and the floor sags 3.6 cm and the deck 7.2.
-  Kept, and the chop's breaking of them through what it takes:
-  bonds that hold a pose do not yet do what they did.
+  Kept then, and the chop's breaking of them through what it takes.
   Why a post without them flew apart was found since (below),
-  and waited in what has them too.
+  and they are gone (below).
 
 ### A post that flew apart
 
@@ -598,6 +607,77 @@ by what strikes them, as a bond is only as stiff as an iteration takes it to be;
 once it breaks they meet that deep, and are pushed out at once.
 It no longer runs away, and is the same fault as two means for one particle (to do):
 a contact is stiffer than the bond it follows.
+
+### Three points, across faces and edges
+
+A bond as three points held, tried again without long bonds,
+across fewer neighbours. A felled tree's step, 3500 to 3700 awake,
+on four threads and on one; with a point and a turn, and long bonds, 67 ms and 115.
+
+| held across | asks a particle, at most | tests of 15 | a floor sags | the deck | a step |
+|---|---|---|---|---|---|
+| faces | 18 | 13 | 4.9 cm | 7.5 | 109 ms, 221 |
+| faces and edges | 54 | 15 | 4.9 | 7.5 | 79, 163 |
+| faces, edges and corners | 78 | 15 | 4.9 | 7.5 | 83, 170 |
+
+The tests as they are now: a floor and the deck may sag 6 and 9 cm, for 3.
+
+- **Across faces alone matter does not stand.**
+  Nothing braces it: a slab sliding goes 9% far, sheared as it rubs,
+  and a woken tree's trunk leans 5.8 cm, for the 5 its test allows.
+  Its leaves are clumps that touch across edges: they fall off, 14 m,
+  and falling they cost a step more than the bonds saved.
+- **Across faces and edges it stands**, and that is kept:
+  a tree woken moves 1.4 cm (0.8 with long bonds), a post cut falls and lies,
+  the block is as near its answers (above).
+  Long bonds are gone, and the chop's breaking of them,
+  bonds at corners, and of `Bond` its turn and how it gives and breaks bent:
+  a house of 11 800 particles holds by 59 000 bonds for 220 000,
+  the bridge by 104 000 for 595 000.
+- **A floor sags 4.9 cm and the bridge's deck 7.5**, for 0.6 and 0.8
+  with long bonds.
+  The house and the bridge are turned on their lattices,
+  so which of their boxes touch is the same in all three rows.
+- **A step costs more, not less**: 79 ms for 67, on one thread 163 for 115,
+  though a particle has 54 asks at most and had 52, and the long bonds'.
+  Where the time goes was not looked for.
+- **What a floor sags by is how stiff a bond is to a group.**
+  Not how far a correction has to go:
+  groups half as wide, they sag as far, 5.2 and 6.2 cm.
+  A third as stiff, a point each sharing what one had: 12.4 cm, and the deck 15.5.
+  Four times as stiff: 1.5 and 1.6, and the block fails.
+  As stiff as the bond is, with nothing of an iteration's:
+  1.2 and 0.8, a tree stands to 0.4 mm, and nothing can turn:
+  the block thrown turning turns 0.37 rad for 1,
+  and a post struck has nine times its energy.
+  A group's move is a straight line, and a bond stiff as it is holds it to one.
+  Long bonds hid this by being many.
+  "As one iteration takes it to be" is the rule kept, of each point:
+  it is a tuning by another name, and floors sag by it.
+- **A bond's limit, as how hard**: not tried, worked out.
+  One limit is left on a bond, on how far a point is pulled apart.
+  How hard a point is pulled (`hard` in `close`) is what closes its gap in a substep,
+  by how heavy the two are: 1 mm between two sites of wood asks 2000 N,
+  and wood that wide bears 25 MN.
+  A limit on that would be on how fast the two were parted in a substep,
+  not on what the bond carries: the same strain would break coarse matter
+  and not fine, and more substeps would break less.
+  A contact's limit caps what is asked, and the point slides;
+  capped so, a bond would give without breaking.
+  What a bond carries is known only where its iterations have settled,
+  which one a substep does not do.
+- **One mean over all that is asked**, tried again, written anew:
+  each ask shared by as many as are asked of the end asked the more,
+  so both ends give it the same.
+  The tree of two particles falls, lies and sleeps under it,
+  on the solver as it was before bonds were judged once a step too:
+  what kept it rocking was not that energy,
+  and not this mean, which is not the one tried before.
+  On a point and a turn, 14 of 15: a block merged in flight has 0.03% more energy,
+  softer by the 1.5 times not taken.
+  On three points, 14 of 15: the slab slides 5% far, and a floor sags 5.9 cm.
+  It costs a step about the same, 88 ms for 79.
+  Not kept: softer, where floors sag already.
 
 ### Particles that turn
 
@@ -679,8 +759,14 @@ Not tried again since: some may no longer hold.
 ## To do
 
 - **One mean over all that is asked of a particle** nearly does
-  (what was found, one relation).
-  What keeps a tree of two particles rocking under it is to find.
+  (what was found, three points): matter is softer by it.
+- **Floors sag by centimetres**:
+  a bond is to a group as stiff as an iteration takes it to be, by rule,
+  and no stiffer without holding matter from turning
+  (what was found, three points).
+  A group that turned as it moved, not along a line, might bear a bond as it is.
+- **Leaves held at a corner alone hang in the air**, asleep, as their tree falls:
+  what holds together must be generated connected.
 - **Sleep, groups and merging are one idea, thrice**:
   parts that keep to each other behave as one.
   Each has a measure of its own
@@ -695,12 +781,8 @@ Not tried again since: some may no longer hold.
 - **Boxes born overlapping**, coarse and turned: the rule is of them unturned.
 - **Bonds give back all they take**, so a coarse tree bounces
   where a fine one's leaves give.
-- **Long bonds are still needed** (what was found, one relation):
-  without them a floor sags.
-  A felled post no longer flies apart (what was found).
-- **A bond as three points held** costs half again as much a step.
-  Fewer bonds might pay for it:
-  held as a pose, matter may not need its bonds across edges and corners.
+- **A bond's limit is on how far, a contact's on how hard**
+  (what was found, three points).
 - **Groups are made anew each step** (`src/sim/coarse.rs`),
   though while matter settles they hardly change;
   kept while no bond breaks and nothing moves far, a step would cost less.

@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use crate::generator::{Box3, Inertia, Matter, NOTHING, Piece, apart, even, plus, together};
 use crate::ground::square;
-use crate::noise::mix;
 use crate::{FINEST, Material, ROOT, size};
 
 /** Where a thing's lattice is: its site (0, 0, 0) starts at `origin`, turned `yaw` about the vertical. */
@@ -71,8 +70,8 @@ pub trait Shape: Send + Sync {
     fn matter(&self) -> Matter {
         counted(self)
     }
-    /** Whether a part of it, `mine`, holds to `other`, their boxes `gap` apart: touching, or no farther than LONG. */
-    fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool;
+    /** Whether a part of it, `mine`, holds to `other`, their boxes touching. */
+    fn holds(&self, mine: &Matter, other: &Matter) -> bool;
 }
 
 /** Sites of one material counted: how many, their centre, their inertia about it were each a kilogram, and the box they fill. */
@@ -227,32 +226,9 @@ impl Piece for Sites {
             .collect()
     }
 
-    fn reach(&self) -> f64 {
-        LONG
+    fn holds(&self, mine: &Matter, other: &Matter) -> bool {
+        self.shape.holds(mine, other)
     }
-
-    fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool {
-        self.shape.holds(mine, other, gap)
-    }
-}
-
-/** Whether pieces whose boxes are `gap` apart touch: across faces, edges or corners. */
-pub fn touching(gap: f64) -> bool {
-    gap < 0.01
-}
-
-/**
- * How far long bonds reach. A correction crosses a bond an iteration, so
- * a thing of neighbours' bonds alone is soft; some bonds farther off keep
- * it stiff (README.md), and across a slab two thick, keep it from
- * bending.
- */
-pub const LONG: f64 = 0.75;
-
-/** Whether pieces `a` and `b`, their boxes `gap` apart, hold by a long bond: some of the pairs not touching, chosen alike from either end. */
-pub fn long(a: &Matter, b: &Matter, gap: f64) -> bool {
-    let h = |c: [f64; 3]| mix(c.iter().fold(0, |h, x| mix(h ^ x.to_bits())));
-    !touching(gap) && gap < LONG && (h(a.centre) ^ h(b.centre)) % 4 == 0
 }
 
 /** What stands on the ground: things, each standing at a place. */
