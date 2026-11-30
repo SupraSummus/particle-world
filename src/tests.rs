@@ -5,7 +5,9 @@
 //! again, and falls the same on any number of threads; a tree that falls
 //! as its first parts, a trunk and a crown; a post moved, merged far off
 //! and split again where it lay; a block that moves as worked out by hand,
-//! and split and merged in flight goes on as it went.
+//! and split and merged in flight goes on as it went; a post struck hard
+//! that lies; heat kept, that goes as far through coarse matter as through
+//! fine, and a fire seen near and from far.
 
 use std::sync::Arc;
 
@@ -513,7 +515,7 @@ fn kicked(block: Block, fine: bool, [along, turning, about]: Kick, seconds: f64)
  * What moves coarsely moves as it should, and as its parts do: a block of
  * wood, as one particle and split to its finest, a hundred or so, in
  * cases each with an answer worked out by hand. Within 3% of it; but that
- * toppled, a block of many particles lies 4% far, which is not checked
+ * toppled, a block of many particles lies 4.6% far, which is not checked
  * of it (README.md).
  */
 #[test]
@@ -610,14 +612,9 @@ fn moving_matter_split_and_merged_goes_on_as_it_went() {
     (world.particle_mut(block).vel, world.particle_mut(block).spin) = ([1.0, 9.0, 0.5], [0.3, 0.2, -2.0]);
     // How it goes: how many particles, how fast their centre of mass (as heavy, their momentum), their angular momentum about it, their energy of motion.
     let goes = |world: &World| -> (usize, [f32; 3], [f32; 3], f32) {
-        let (all, mut energy) = (moving(world), 0.0);
-        for &p in &all {
-            let particle = world.particle(p);
-            let own = apply(&about(&matrix(particle.turn), &world.inertia(p)), particle.spin);
-            energy += (particle.mass * dot(particle.vel, particle.vel) + dot(particle.spin, own)) / 2.0;
-        }
+        let all = moving(world);
         let going = world.going(&all);
-        (all.len(), going.vel, going.turning, energy)
+        (all.len(), going.vel, going.turning, all.iter().map(|&p| motion(world, p)).sum())
     };
     // How far `b` is off `a`, of how large `a` is.
     let off = |a: [f32; 3], b: [f32; 3]| crate::turn::length(sub(a, b)) / crate::turn::length(a);
@@ -644,16 +641,19 @@ fn moving_matter_split_and_merged_goes_on_as_it_went() {
     assert!(momentum < 1e-4 && turning < 1e-3 && energy <= 1e-4 && energy > -1e-2, "merged, it goes on as it went");
 }
 
+/** The energy of `p`'s motion, J: going, and turning. */
+fn motion(world: &World, p: u32) -> f32 {
+    let particle = world.particle(p);
+    let own = apply(&about(&matrix(particle.turn), &world.inertia(p)), particle.spin);
+    (particle.mass * dot(particle.vel, particle.vel) + dot(particle.spin, own)) / 2.0
+}
+
 /** The energy of what is awake, J: of its motion, and of its height over the ground. */
 fn energy(world: &World) -> f64 {
     let moving = world.awake.iter().filter(|&&p| p != world.player);
-    let each = moving.map(|&p| {
-        let particle = world.particle(p);
-        let own = apply(&about(&matrix(particle.turn), &world.inertia(p)), particle.spin);
-        let motion = (particle.mass * dot(particle.vel, particle.vel) + dot(particle.spin, own)) / 2.0;
-        f64::from(motion) + f64::from(particle.mass) * 9.81 * (metres(particle.pos)[1] - STANDS[1])
-    });
-    each.sum()
+    moving
+        .map(|&p| f64::from(motion(world, p)) + f64::from(world.particle(p).mass) * 9.81 * (metres(world.particle(p).pos)[1] - STANDS[1]))
+        .sum()
 }
 
 /**
@@ -687,4 +687,128 @@ fn a_post_struck_hard_lies_and_makes_no_energy() {
     assert!(high < 1.5 && low > 0.1, "it lies on the ground: from {low:.3} m up to {high:.3}");
     assert!(most < struck * 1.1 && fastest < 20.0, "no energy is made: {most:.0} J of {struck:.0}, {fastest:.1} m/s");
     assert!(broken * 4 < bonds, "most of its bonds hold: {broken} of {bonds} broken");
+}
+
+/** All the heat in matter, in heat's units. */
+fn held(world: &World) -> i64 {
+    world.particles.iter().flatten().map(|p| p.heat).sum()
+}
+
+/** Heat is kept: what there is in matter is what was made, less what was lost, to the unit; burning, passed on, split and merged. */
+#[test]
+fn heat_is_kept_and_a_nodes_is_its_parts() {
+    let mut world = post();
+    let kept = |world: &World, when: &str| assert_eq!(held(world), world.made - world.lost, "heat is kept, {when}");
+    let wood = those(&world, |p| thing(&world, p) == ID && metres(p.pos)[1] > BASE + 1.0)[0];
+    assert!(world.kindle(wood));
+    let (set, weighed) = (world.made, world.nodes[0].matter.mass);
+    for _ in 0..20 * 60 {
+        world.warm(1.0 / 60.0);
+        kept(&world, "passed on");
+    }
+    let warm = world.particles.iter().flatten().filter(|p| p.heat != 0).count();
+    let burnt = weighed - world.nodes[0].matter.mass;
+    eprintln!(
+        "a post set on fire, 20 s: {warm} particles hold heat, {burnt:.1} kg burnt, {:.0} MJ made, {:.2} lost",
+        (world.made - set) as f64 / 1e9,
+        world.lost as f64 / 1e9
+    );
+    assert!(warm > 50 && burnt > 1.0 && world.lost > 0, "it burns, and heat goes on");
+    let before = held(&world);
+    while world.refine([-1e5; 3], usize::MAX) > 0 {}
+    assert!(world.count() < 100, "merged");
+    assert_eq!(held(&world), before, "merged, a node's heat is its parts'");
+    assert!((weighed - burnt - world.nodes[0].matter.mass).abs() < 1e-6 * burnt, "and it is as much lighter");
+    while world.refine(EYE, usize::MAX) > 0 {}
+    assert_eq!(held(&world), before, "and split again");
+    kept(&world, "split and merged");
+}
+
+/**
+ * Heat goes as far through coarse matter as through fine: a beam of
+ * wood, 1 m by 1 m by 12, as 8 particles, as 32 and as its 768 sites, the
+ * same 1.5 m of its end warmed by 200 K, too little to burn. How much of
+ * that heat its wood still holds, and how far along the beam the middle
+ * of it is, after as long (README.md).
+ */
+#[test]
+fn heat_goes_as_far_through_coarse_matter_as_through_fine() {
+    let beam = Block([4, 4, 48]);
+    let along = |p: &crate::Particle| metres(p.pos)[2] - STANDS[2] + 6.0;
+    let goes = |parts: u32| -> Vec<(usize, f64, f64)> {
+        let ground = crate::ground::layer(Arc::new(Rolling::new(1, 0.0)), crate::ground::Layer::Ground);
+        let root = Many(ground.into_iter().chain(Region::root(Arc::new(beam))).collect());
+        let mut world = seen_from_afar(Arc::new(root), Material::Wood, parts);
+        let its = those(&world, |p| thing(&world, p) == TREE);
+        for &p in &its {
+            if along(world.particle(p)) < 1.5 {
+                world.heat(p, 200.0);
+            }
+        }
+        let given = world.made as f64;
+        let mut after = Vec::new();
+        for step in 1..=3600 {
+            world.warm(2.0);
+            if [600, 1800, 3600].contains(&step) {
+                let held: f64 = its.iter().map(|&p| world.particle(p).heat as f64).sum();
+                let middle = its.iter().map(|&p| world.particle(p).heat as f64 * along(world.particle(p))).sum::<f64>() / held;
+                after.push((its.len(), held / given, middle));
+            }
+        }
+        assert_eq!(held(&world), world.made - world.lost, "heat is kept");
+        after
+    };
+    let (coarse, middling, fine) = (goes(4), goes(6), goes(u32::MAX));
+    for (k, minutes) in [20, 60, 120].into_iter().enumerate() {
+        for (n, held, middle) in [coarse[k], middling[k], fine[k]] {
+            eprintln!(
+                "a beam warmed at its end, after {minutes} min, as {n} particles: its wood holds {held:.3} of the heat, its middle {middle:.2} m along"
+            );
+        }
+        let (c, f) = (coarse[k], fine[k]);
+        assert!((c.1 / f.1 - 1.0).abs() < 0.1 && (c.2 - f.2).abs() < 0.3, "coarse as fine, after {minutes} min");
+    }
+}
+
+/**
+ * A fire set in a wood, seen near and seen from far: the forest's tree
+ * nearest where one stands, kindled where it is struck a metre up, the
+ * eye by it, 150 m off, and 700. How much has burnt, and how far from the
+ * tree's foot the farthest ash lies, after as long. They do not agree,
+ * and are not made to (README.md). Checked: seen by it, the fire spreads
+ * from the site lit to a hundred times as much; and heat is kept.
+ */
+#[test]
+fn a_fire_set_in_a_wood_burns_seen_near_and_from_far() {
+    let (_, at) = crate::forest::world(1);
+    let tree = crate::forest::forest(1).nearest(at[0], at[2]).expect("a tree");
+    let [x, y, z] = tree.base;
+    for (seen, eye) in [("by it", [x, y + 2.0, z]), ("150 m off", [x + 150.0, y + 20.0, z]), ("700 m off", [x + 700.0, y + 50.0, z])] {
+        let mut world = forest_at(&[eye]);
+        let struck = fixed([x, y + 1.0, z]);
+        let burns = those(&world, |p| p.material.props().kindles.is_finite());
+        let far = |world: &World, p: u32| f64::from(outside(delta(struck, world.particle(p).pos), world.particle(p).half));
+        let lit = *burns.iter().min_by(|&&a, &&b| far(&world, a).total_cmp(&far(&world, b))).expect("what burns");
+        let (weighed, set) = (world.nodes[0].matter.mass, f64::from(world.particle(lit).mass));
+        world.kindle(lit);
+        for step in 1..=600 {
+            world.warm(1.0);
+            if [60, 180, 600].contains(&step) {
+                let ash = those(&world, |p| p.material == Material::Ash);
+                let reach = ash.iter().map(|&p| far(&world, p) + f64::from(world.particle(p).half[0])).fold(0.0, f64::max);
+                let burnt = weighed - world.nodes[0].matter.mass;
+                eprintln!(
+                    "a fire set in a wood, seen {seen} (what was lit {set:.0} kg), after {} s: {burnt:.0} kg burnt, ash {reach:.1} m from the tree's foot at most, in {} particles",
+                    step,
+                    ash.len()
+                );
+            }
+        }
+        let burnt = weighed - world.nodes[0].matter.mass;
+        assert!(
+            burnt > if seen == "by it" { 100.0 * set } else { 0.8 * set },
+            "what was lit burns, and from a site the fire spreads: {burnt:.0} kg"
+        );
+        assert_eq!(held(&world), world.made - world.lost, "heat is kept");
+    }
 }
