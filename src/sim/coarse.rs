@@ -59,6 +59,8 @@ pub(super) struct Matter<'a> {
     /** How easily each turns, the way it turns most easily. */
     pub nimble: &'a [f32],
     pub inertia: &'a [Mat],
+    /** Each one's friction. */
+    pub mu: &'a [f32],
     pub edges: &'a [Vec<Edge>],
     pub bonds: &'a [Option<Bond>],
     pub h: f32,
@@ -177,7 +179,14 @@ impl Groups {
      * groups, coarsest first: each level's moves that best settle what
      * the moves before left unsettled. `touches`: where each pair meets.
      */
-    pub(super) fn correct(&self, matter: &Matter, at: &mut Poses, touches: &[Vec<Point>], broken: &[Vec<AtomicBool>]) {
+    pub(super) fn correct(
+        &self,
+        matter: &Matter,
+        at: &mut Poses,
+        was: (&[V3], &[Mat]),
+        touches: &[Vec<Point>],
+        broken: &[Vec<AtomicBool>],
+    ) {
         let Some(finest) = self.levels.first() else { return };
         // About where each group is now: a particle alone does not turn.
         let centre = finest.centres(matter, &at.x);
@@ -206,17 +215,34 @@ impl Groups {
                     (0..3).for_each(|a| (f[a], f[a + 3]) = (f[a] + pull[a], f[a + 3] + twist[a] - stiff_turn * f64::from(turned[a])));
                     continue;
                 }
-                // A contact only pushes, where the two meet: as stiff as their own iterations take it to be.
+                // Where two meet, what particles ask (Poses::close), as stiff as their own iteration takes
+                // it to be: pushed out; and held from sliding, if friction is enough to hold it; else
+                // pushed against its sliding too, by as much as it is pushed out, times friction.
                 let j = e.other as usize;
                 for point in &touches[e.pair as usize] {
                     let (n, ri, rj, _) = poses.touch(i, j, point, e.first);
-                    let (_, give) = poses.give(matter.w, (i, ri), (j, rj), n);
-                    let (stiff, n) = (f64::from(1.0 / give), n.map(f64::from));
+                    let ends = ((i, ri), (j, rj));
+                    let Some(push) = poses.close(matter.w, ends.0, ends.1, n.map(|c| -c * point.depth), 0.0, f32::MAX) else { continue };
+                    let slid = poses.slid(was, point, e.first, ends.0, ends.1, n);
+                    let (far, mu) = (dot(slid, slid).sqrt(), matter.mu[i].min(matter.mu[j]));
+                    let rub = poses.close(matter.w, ends.0, ends.1, slid, 0.0, mu * push.hard).filter(|rub| rub.hard < mu * push.hard);
+                    let (n, along) = (n.map(f64::from), slid.map(|c| f64::from(c / far.max(1e-9))));
                     let from = arm(add(x[i], ri, 1.0), centre);
-                    let lever = lever(from, n);
-                    (0..6).for_each(|a| f[a] += stiff * f64::from(point.depth) * lever[a]);
-                    let k: [[f64; 3]; 3] = std::array::from_fn(|a| std::array::from_fn(|b| stiff * n[a] * n[b]));
-                    add_point(pressed.get_or_insert([[0.0; 6]; 6]), &k, from, from);
+                    let block = pressed.get_or_insert([[0.0; 6]; 6]);
+                    // Pushed `way`, so stiff, by how far it is along `by`: `far`, less as its group moves.
+                    let mut pushed = |stiff: f32, far: f32, way: [f64; 3], by: [f64; 3]| {
+                        let (stiff, lever) = (f64::from(stiff), lever(from, way));
+                        (0..6).for_each(|a| f[a] += stiff * f64::from(far) * lever[a]);
+                        add_point(block, &std::array::from_fn(|a| std::array::from_fn(|b| stiff * way[a] * by[b])), from, from);
+                    };
+                    let out = push.hard / point.depth;
+                    match rub {
+                        Some(rub) => {
+                            pushed(out, point.depth, n, n);
+                            pushed(rub.hard / far, -far, along, along);
+                        }
+                        None => pushed(out, point.depth, std::array::from_fn(|a| n[a] - f64::from(mu) * along[a]), n),
+                    }
                 }
             }
             (f, pressed)

@@ -144,7 +144,7 @@ pub fn counted<S: Shape + ?Sized>(shape: &S) -> Matter {
     }
     let centre = moment.map(|m| m / mass);
     let parts =
-        counts.iter().map(|(m, c)| (c.n as f64 * cell * density(*m), c.centre, plus(&[[0.0; 3]; 3], &c.inertia, cell * density(*m))));
+        counts.iter().map(|(m, c)| (c.n as f64 * cell * density(*m), c.centre, c.inertia.map(|row| row.map(|i| i * cell * density(*m)))));
     Matter { mass, volume, centre, inertia: together(parts, centre), material: most.1, thing: shape.thing() }
 }
 
@@ -188,7 +188,7 @@ struct Sites {
 impl Piece for Sites {
     fn matter(&self) -> Matter {
         let volume = self.count.n as f64 * FINEST.powi(3);
-        let inertia = plus(&[[0.0; 3]; 3], &self.count.inertia, FINEST.powi(3) * density(self.material));
+        let inertia = self.count.inertia.map(|row| row.map(|i| i * FINEST.powi(3) * density(self.material)));
         Matter {
             mass: volume * density(self.material),
             volume,

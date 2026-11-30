@@ -30,9 +30,11 @@ a trunk far off is one particle, and falls as one.
 Matter of two colours in one piece is not two particles overlapping:
 roof tiles' centre of mass is near the house's middle, not on its roof.
 How a coarse particle shows more than one colour is left open.
-One interaction: bonds, which hold two particles as they were to each other
-and break stretched or bent too far,
-and contacts, which keep particles apart.
+One relation: points of two particles held together, up to a limit.
+A bond holds a point of each for good, and each turned as the other,
+and breaks stretched or bent too far;
+where two meet, points are held only pushed,
+and from sliding no harder than they are pushed, times friction.
 One solver, XPBD, in substeps of one iteration each
 (`src/sim.rs`).
 
@@ -64,11 +66,13 @@ the primitive was already the group.
 
 **Born overlapping stays so.**
 Pieces of different things overlap (roots in the ground):
-a contact keeps two boxes apart,
-or as little of them as kept them apart as they were generated
-(their nodes keep where),
+the points two boxes meet at rest as deep in
+as the two were born in each other (their nodes keep where),
 so what was generated overlapping rests as it was,
 and nothing comes closer.
+It was a rule beside the contact:
+the two boxes made smaller for each other, every way,
+till they only touched as generated.
 Kept no closer than they were as each step began,
 a house sank into the ground, pressed in a little more each step.
 Two boxes meet where each one's corners are in the other (`src/sim/meet.rs`),
@@ -76,9 +80,9 @@ so a pole lying on the ground lies on four points and does not rock,
 and are pushed apart the shortest way out:
 along an axis of either, or across an edge of each.
 The walker is a ball, to roll up the steps it walks into.
-How much of two boxes born overlapping is kept apart
+How deep two were born in each other
 is judged of them as generated, unturned:
-of matter that has moved apart since (below), all of it is.
+matter that has moved apart since (below) was born in none.
 
 **A contact stops, it does not throw.**
 What is pressed in is pushed out, however it came to be,
@@ -88,6 +92,20 @@ past what they came with (below, how much of it each particle takes).
 Left in, a box in a hole as wide (loose ground), turned a little,
 was turned back and forth for ever, faster,
 and ground woken under a felled tree woke the ground around it, without end.
+
+**A point held asks one thing:**
+its gap is to close (`close` in `src/sim.rs`),
+by as much as closes it, less as the hold gives,
+and no harder than its limit.
+A bond's point asks it of all its gap, however hard,
+and the bond breaks where it is pulled too far apart.
+Where two meet, a point asks it the way out, by how far in it is,
+and pulled apart asks nothing;
+and across, by how far it slid this substep,
+no harder than it is pushed out, times friction.
+That a bond holds each turned as the other is the same ask, of turning
+(`align`).
+Groups ask of a point what particles do, by the same function.
 
 **The solver is local.**
 Its iterations are Jacobi's, not Gauss–Seidel's, and gathered:
@@ -134,19 +152,24 @@ Left out, groups pressed into what it meets,
 and what was pushed out again flew off;
 kept in for a step, they held down what lifted off it,
 and a cut post would not topple.
-Friction is as strong as the push, by groups or by particles,
-wherever two were pressed together as the substep began:
-where groups had pushed them apart already it was left out,
-and a tree of two particles, a group, slid on what it lay on.
+**Friction is where the push is:**
+who pushes a point out holds it from sliding as hard, times friction,
+groups and particles each for what they push.
+Groups hold a point pressed, if friction is enough to hold it;
+else they push it against its sliding
+by as much as they push it out, times friction,
+which a linear system does know.
 **Of what the points it meets others at ask of it, a particle takes the mean**,
-over those that ask:
-to be pushed out, to be held from sliding, to give back the speed it was given.
-One rule, thrice, and apart from its bonds':
-over bonds too, a contact is as weak as they are many.
-So friction was already, or a fallen post slid on;
-the push was not, and a tree sank into the ground it fell on
+over those pressed:
+to be pushed out and held from sliding;
+and again, to give back the speed it was given.
+Apart from its bonds':
+over bonds too, a contact is as weak as they are many,
+and a tree sank into the ground it fell on
 by as much as its particles have bonds,
 softer to its particles than to the groups they are of.
+One mean over all, each weighed by how much it asks,
+nearly does (what was found).
 
 **Matter is born asleep, as generated,** in equilibrium.
 Only what is struck wakes:
@@ -351,8 +374,8 @@ Particles can be held to equalities instead
    Checked on a post, swayed and then fallen.
    Swayed, far off it is one particle of 192,
    its centre of mass within 0.3 mm, and back, its particles lie within 0.5 mm.
-   Fallen, it broke in 28 places, and is 28 particles far off;
-   back, they lie within 2 mm.
+   Fallen, it broke in 33 places, and is 33 particles far off;
+   back, they lie within 9 mm.
    In motion too: a block thrown up turning,
    split to its finest in flight, 108 particles, and merged again,
    keeps its momentum, its angular momentum and its energy of motion
@@ -364,7 +387,7 @@ Particles can be held to equalities instead
    Checked on a block, thrown, turning, sliding and toppled,
    against answers worked out by hand (below):
    one particle within 3% of them,
-   and many too, but that they slide too far.
+   and many too, but where it lies toppled, 4.5% far.
 
 **Inertia adds up where the generator's does.**
 A piece says its inertia, about its centre of mass, as it says its mass,
@@ -378,14 +401,7 @@ a column of ground says its box's, and is off as the land under it is rough,
 0.4% in the valley, by mass.
 Split in motion there, matter keeps its momentum and angular momentum,
 and gains or loses energy by as much.
-Inertia cannot be weighed as mass is, the parts' made to add up to the whole's:
-most of a whole's inertia is where its parts are, which weighing does not change,
-so all it is off by falls on the little that is its parts' own,
-and theirs on their parts': of a pole halved, a quarter of its own each time.
-Tried: of the valley's split matter an eighth, by mass, and of the forest's 0.7%,
-had parts whose places alone gave more than was theirs to share.
-Only the truth adds up at every level,
-and a generator that cannot count says near it.
+Inertia is not weighed as mass is (what was found).
 
 What does not add up is what stops light:
 particles overlap, so their cross sections overstate their shadow,
@@ -432,17 +448,18 @@ a hundred or so, set moving four ways, each with an answer by hand
 | thrown up at 5 m/s, how high it goes | 1.274 m | 1.252 | 1.252 |
 | and when it is down again | 1.019 s | 1.017 | 1.017 |
 | thrown up turning at 2 rad/s, how far it has turned in 0.5 s | 1.000 rad | 0.989 | 0.981 |
-| sliding at 3 m/s, how far it goes | 0.765 m | 0.748 | 2.373 |
-| toppled over an edge at 1 rad/s, when it lies | 1.176 s | 1.183 | 1.150 |
-| and where its middle lies | 1.875 m | 1.906 | 2.217 |
+| sliding at 3 m/s, how far it goes | 0.765 m | 0.748 | 0.759 |
+| toppled over an edge at 1 rad/s, when it lies | 1.176 s | 1.183 | 1.183 |
+| and where its middle lies | 1.875 m | 1.906 | 1.959 |
 
 - **One particle moves as it should**, within 3%.
-- **Many particles do, but that they slide three times as far.**
-  Friction holds each particle on the ground by its own weight,
-  not by what stands on it:
-  a slab two particles thick slides as if a third as rough,
-  a pole twelve high less still.
-  Not worked out further; the block is what to mend it against.
+- **Many particles do too**, but that toppled, it lies 4.5% far.
+  They slid three times as far, 2.373 m, and toppled lay at 2.217:
+  groups carry most of what presses matter on what it lies on,
+  and pushed it out with no friction,
+  and particles rubbed by how deep they found each point,
+  which is by their own weight, not by what stands on them.
+  Friction where the push is (the model), many slide as one does.
 - **Started a hair apart, a ten-thousandth faster or slower,
   eleven times, each answer stays within a hundredth of itself.**
 - The air held a particle back by how wide it is for how heavy,
@@ -458,6 +475,71 @@ and where it came to rest changed by metres
 with a rounding of a tenth of a micron.
 A tree is too much at once to tell a law by.
 A coarse crown, one box, cannot crumple, and bounces where leaves give.
+
+### Inertia, weighed as mass is
+
+Tried, and not kept: the parts' inertias made to add up to the whole's.
+Most of a whole's inertia is where its parts are, which weighing does not change,
+so all its estimate is off by falls on the little that is its parts' own,
+and theirs on their parts': of a pole halved, a quarter of its own each time.
+Of the valley's split matter an eighth, by mass, and of the forest's 0.7%,
+had parts whose places alone gave more than was theirs to share.
+Only the truth adds up at every level,
+and a generator that cannot count says near it.
+
+### One relation, as far as it went
+
+A contact was to be a bond that only pushes:
+two frames holding a few points together, each up to a limit.
+What held, and what stood in the way.
+
+- **What a point held asks is one thing** (the model). Kept:
+  a bond's point, a push out and friction are one function.
+- **Friction where the push is.** Kept: the block, above.
+  Groups work out how each point they press has slid,
+  and the tests of a tree felled, a house and the bridge
+  take 5%, 10% and 2% longer.
+- **Born overlapping is the points' rest.** Kept:
+  boxes meet as large as they are, each point held so much deeper.
+- **A bond is three points held**, round the rod's middle, on its sides,
+  and bends and breaks bent with no term of its own.
+  It does: all tests pass,
+  and toppled, the block of many lies 2.5% far, not 4.5%.
+  `Bond` loses its turn, and how it gives and breaks bent.
+  Not kept, for what it costs:
+  a felled tree, 3650 awake, 83 ms a step for 53.
+  A bond is then three asks, by both its ends,
+  where a point and a turn are two, and the turn's the cheaper.
+- **One mean over all that is asked of a particle**, bonds' and contacts',
+  each weighed by how much it asks, and nothing taken more than once
+  (no 1.5 times).
+  Weighed by each end for itself, 12 tests of 14 pass:
+  the block of many, toppled, lies 3.5% late,
+  and a tree of two particles does not fall the way it was struck.
+  What one end gives an ask the other must give it too,
+  or the two are not pushed alike, and momentum is made.
+  Weighed alike by both, by the more asked of the two,
+  13 pass, and the block as it should, at a pass more a substep
+  (the tests take 129 s for 107).
+  But the tree of two particles, fallen on its crown,
+  rocks about its trunk and crawls, and never sleeps;
+  taking 0.8 of the mean it sleeps, taking 0.6 its bond breaks.
+  Why was not found. Not kept: two means, and 1.5 times the bonds'.
+- **A contact takes back the speed it gave; a bond does not.**
+  Not tried otherwise:
+  a bond pulls back what it pushed apart, and a contact cannot.
+- **Without long bonds** (`LONG` in `src/thing.rs`), a tree stands.
+  A house's floor sags 10 cm, and the bridge's deck 12.5,
+  six of its bonds breaking, for the 3 cm the tests allow;
+  and a post cut and pushed over flies apart as it strikes the ground,
+  2700 of its 2750 bonds broken within a third of a second,
+  its pieces at 50 m/s.
+  With bonds as three points, the post falls and lies,
+  and the floor sags 3.6 cm and the deck 7.2.
+  Kept, and the chop's breaking of them through what it takes:
+  bonds that hold a pose do not yet do what they did.
+  That a post without them flies apart is not understood,
+  and may wait in what has them too.
 
 ### Particles that turn
 
@@ -538,9 +620,16 @@ Not tried again since: some may no longer hold.
 
 ## To do
 
-- **Many particles slide three times as far as they should**
-  (what was found, the block).
-  A tree's foot slips for it, and it comes down short.
+- **One mean over all that is asked of a particle** nearly does
+  (what was found, one relation).
+  What keeps a tree of two particles rocking under it is to find.
+- **Sleep, groups and merging are one idea, thrice**:
+  parts that keep to each other behave as one.
+  Each has a measure of its own
+  (`STILL` and `DROWSE` in `src/sim.rs`, `TOGETHER` in `src/lod.rs`,
+  the groups of `src/sim/coarse.rs`) and a state of its own.
+  They could be two cuts through the one tree: what is seen, and what moves.
+  Not begun: a post that flies apart (below) comes first.
 - **Nothing in play wakes coarse yet**:
   the walker's chops and pushes, and what moving matter strikes,
   wake to the finest.
@@ -548,11 +637,12 @@ Not tried again since: some may no longer hold.
 - **Boxes born overlapping**, coarse and turned: the rule is of them unturned.
 - **Bonds give back all they take**, so a coarse tree bounces
   where a fine one's leaves give.
-- **Long bonds may no longer be needed.**
-  They kept a trunk straight and a slab from sagging
-  while bonds kept only distances; bonds hold a pose now.
-  Not tried without them.
-  Gone, the chop's breaking of bonds through what it takes goes too.
+- **Long bonds are still needed** (what was found, one relation):
+  without them a floor sags and a felled post flies apart.
+  Why it flies apart is to find first.
+- **A bond as three points held** costs half again as much a step.
+  Fewer bonds might pay for it:
+  held as a pose, matter may not need its bonds across edges and corners.
 - **Groups are made anew each step** (`src/sim/coarse.rs`),
   though while matter settles they hardly change;
   kept while no bond breaks and nothing moves far, a step would cost less.
