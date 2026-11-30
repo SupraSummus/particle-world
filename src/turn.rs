@@ -83,7 +83,16 @@ pub fn extent(m: &Mat, half: V3) -> V3 {
     [0, 1, 2].map(|i| m[i][0].abs() * half[0] + m[i][1].abs() * half[1] + m[i][2].abs() * half[2])
 }
 
-/** `diagonal`, a matrix along a frame's axes, in the world: the frame turned as `m`. */
-pub fn about(m: &Mat, diagonal: V3) -> Mat {
-    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| m[i][k] * diagonal[k] * m[j][k]).sum()))
+/** `a`, a symmetric matrix along a frame's axes, in the world: the frame turned as `m`. */
+pub fn about(m: &Mat, a: &Mat) -> Mat {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| dot(m[i], a[k]) * m[j][k]).sum()))
+}
+
+/** The inverse of `a`, symmetric. */
+pub fn inverted(a: &Mat) -> Mat {
+    let c = |i: usize, j: usize| {
+        a[(i + 1) % 3][(j + 1) % 3] * a[(i + 2) % 3][(j + 2) % 3] - a[(i + 1) % 3][(j + 2) % 3] * a[(i + 2) % 3][(j + 1) % 3]
+    };
+    let det = a[0][0] * c(0, 0) + a[0][1] * c(0, 1) + a[0][2] * c(0, 2);
+    std::array::from_fn(|i| std::array::from_fn(|j| c(i, j) / det))
 }

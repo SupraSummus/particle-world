@@ -15,13 +15,13 @@ mod meet;
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use crate::turn::{Mat, Quat, V3, about, add, angle, apply, back, cross, dot, inverse, length, matrix, mul, sub, turned};
+use crate::turn::{Mat, Quat, V3, about, add, angle, apply, back, cross, dot, inverse, inverted, length, matrix, mul, sub, turned};
 use crate::{Bond, Cell, FINEST, Material, NONE, Pos, ROOT, World, delta, moved, outside, size};
 use meet::{Point, Solid, meet};
 
 const GRAVITY: f32 = 9.81;
-/** How much the air holds a particle back, kg/(m² s): by how wide it is, for how heavy. */
-const AIR: f32 = 5.0;
+/** How much the air holds matter back, kg/(m³ s): by how much room it takes, for how heavy. */
+const AIR: f32 = 30.0;
 /**
  * How far a particle may go and be still, m, and for how long it is still
  * before it sleeps, s: it may tremble in place, as Jacobi's corrections do.
@@ -62,15 +62,15 @@ struct Poses {
 
 impl Poses {
     /** `easy`: how easily each turns about its own axes. */
-    fn new(x: Vec<V3>, q: Vec<Quat>, easy: &[V3]) -> Poses {
+    fn new(x: Vec<V3>, q: Vec<Quat>, easy: &[Mat]) -> Poses {
         let mut poses = Poses { x, q, turn: Vec::new(), easy: Vec::new() };
         poses.frames(easy);
         poses
     }
 
-    fn frames(&mut self, easy: &[V3]) {
+    fn frames(&mut self, easy: &[Mat]) {
         self.turn = self.q.iter().map(|&q| matrix(q)).collect();
-        self.easy = self.turn.iter().zip(easy).map(|(m, &e)| about(m, e)).collect();
+        self.easy = self.turn.iter().zip(easy).map(|(m, e)| about(m, e)).collect();
     }
 
     /**
@@ -253,20 +253,15 @@ impl World {
         let all = || ids.iter().map(|&p| self.particle(p));
         let w: Vec<f32> = all().map(|p| if p.awake { 1.0 / p.mass } else { 0.0 }).collect();
         // Each one's inertia about its own axes, and how easily it turns about each: asleep, not at all.
-        let inertia: Vec<V3> = all().map(|p| p.inertia()).collect();
-        let easy: Vec<V3> = all().map(|p| if p.awake { p.inertia().map(|i| 1.0 / i) } else { [0.0; 3] }).collect();
+        let inertia: Vec<Mat> = ids.iter().map(|&p| self.inertia(p)).collect();
+        let easy: Vec<Mat> = all().zip(&inertia).map(|(p, i)| if p.awake { inverted(i) } else { [[0.0; 3]; 3] }).collect();
         let mut at = Poses::new(all().map(|p| delta(p.pos, origin)).collect(), all().map(|p| p.turn).collect(), &easy);
         let mut v: Vec<V3> = all().map(|p| p.vel).collect();
         let mut spin: Vec<V3> = all().map(|p| p.spin).collect();
         let mu: Vec<f32> = all().map(|p| p.material.props().friction).collect();
         let start = at.x.clone();
         let h = dt / substeps as f32;
-        // How wide each is, on average over directions: a quarter of its surface, about.
-        let wide = |p: &crate::Particle| {
-            let [x, y, z] = p.half;
-            2.0 * (x * y + y * z + z * x) + std::f32::consts::PI * p.round * p.round
-        };
-        let drag: Vec<f32> = all().map(|p| (-AIR * wide(p) / p.mass * h).exp()).collect();
+        let drag: Vec<f32> = ids.iter().map(|&p| (-AIR * self.volume(p) / self.particle(p).mass * h).exp()).collect();
         let half: Vec<V3> = all().map(|p| p.half).collect();
         let round: Vec<f32> = all().map(|p| p.round).collect();
         let player = local[&self.player] as usize;
@@ -276,9 +271,9 @@ impl World {
         // The asleep that moving matter struck: to wake.
         let struck: Vec<AtomicBool> = ids.iter().map(|_| AtomicBool::new(false)).collect();
         let mut grounded = false;
-        let turning: Vec<Mat> = (0..awake).map(|i| about(&at.turn[i], inertia[i])).collect();
-        // How easily each turns, the way it turns most easily.
-        let nimble: Vec<f32> = easy.iter().map(|e| e.iter().copied().fold(0.0, f32::max)).collect();
+        let turning: Vec<Mat> = (0..awake).map(|i| about(&at.turn[i], &inertia[i])).collect();
+        // How easily each turns, the way it turns most easily: no more easily than this (Gershgorin's).
+        let nimble: Vec<f32> = easy.iter().map(|e| e.iter().map(|row| row.iter().map(|x| x.abs()).sum()).fold(0.0, f32::max)).collect();
         let (threads, bonds) = (self.threads, &self.bonds);
         let matter = coarse::Matter { awake, w: &w, nimble: &nimble, inertia: &turning, edges: &edges, bonds, h, substeps, threads };
         let fixed: Vec<Pos> = ids[..awake].iter().map(|&p| self.particle(p).pos).collect();
@@ -292,8 +287,8 @@ impl World {
                 at.x[i] = add(at.x[i], v[i], h);
                 // Turning on, its angular momentum kept: about its own axes, where its inertia is as it is.
                 let s = back(&at.turn[i], spin[i]);
-                let pull = cross(s, [0, 1, 2].map(|k| inertia[i][k] * s[k]));
-                spin[i] = add(spin[i], apply(&at.turn[i], [0, 1, 2].map(|k| pull[k] * easy[i][k])), -h);
+                let pull = cross(s, apply(&inertia[i], s));
+                spin[i] = add(spin[i], apply(&at.turn[i], apply(&easy[i], pull)), -h);
                 at.q[i] = turned(at.q[i], spin[i].map(|s| s * h));
             }
             at.frames(&easy);
@@ -613,13 +608,14 @@ impl World {
         let struck = self.struck_by(at);
         let mass: f32 = struck.iter().map(|&q| self.particle(q).mass).sum();
         for q in struck {
+            let easy = inverted(&self.inertia(q));
             let p = self.particle_mut(q);
             let share = impulse.map(|i| i * p.mass / mass);
-            let (to, inertia) = (p.local(delta(at, p.pos)), p.inertia());
+            let to = p.local(delta(at, p.pos));
             let arm = [0, 1, 2].map(|k| to[k].clamp(-(p.half[k] - 1.0).max(0.0), (p.half[k] - 1.0).max(0.0)));
             let pull = cross(arm, p.local(share));
             p.vel = add(p.vel, share, 1.0 / p.mass);
-            p.spin = add(p.spin, apply(&matrix(p.turn), [0, 1, 2].map(|k| pull[k] / inertia[k])), 1.0);
+            p.spin = add(p.spin, apply(&matrix(p.turn), apply(&easy, pull)), 1.0);
         }
     }
 

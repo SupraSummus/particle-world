@@ -23,7 +23,7 @@ The window is like parallax-world's, and its panel lists the keys
 One primitive, the particle:
 a portion of matter, a rigid frame:
 a place and how it is turned, how fast it goes and turns,
-a mass, a box in its own frame and that box's inertia,
+a mass and an inertia, a box in its own frame,
 a material, and one colour.
 The same at every level of detail:
 a trunk far off is one particle, and falls as one.
@@ -105,8 +105,9 @@ Sleep is local too:
 a particle none of whose matter has gone 3 cm for a second, along or turning,
 among bonded neighbours as still, sleeps,
 and is fixed from then on, bearing what is bonded to it.
-The air holds each particle back by how wide it is for how heavy,
-so leaves settle and trunks hardly feel it.
+The air holds matter back by how much room it takes for how heavy,
+so leaves settle and trunks hardly feel it,
+a piece as its parts.
 
 **What is far moves as soon as what is near.**
 Each substep, before particles settle their own,
@@ -228,10 +229,18 @@ The world's memory is what broke, and where what moved lies.
 Woken matter stayed split for good,
 and memory grew with all that was ever touched.
 
+**Matter in motion is split and merged as it goes.**
+Split, its parts go on with its momentum and its angular momentum,
+turning about their centre of mass, bonded as they hold;
+merged, parts all awake are one particle with theirs.
+Its energy is kept too
+where its parts' inertias add up to its own (the contract).
+Parts awake and asleep are not merged: what is asleep is fixed.
+
 ## Generators
 
 A generator is a piece, the root:
-what it is (mass, volume, centre of mass, material, which thing),
+what it is (mass, volume, centre of mass, inertia, material, which thing),
 where it is, whether it splits and into what,
 and what it holds to woken (`src/generator.rs`).
 A piece is made from its parent alone,
@@ -328,6 +337,7 @@ Particles can be held to equalities instead
    (albedo times area, power emitted), would be weighed too.
    The centre of mass only near enough, within a tenth of a piece's size:
    moving parts to keep it would move matter off where it was generated.
+   Inertia only as well as the generator says it (below).
 3. **Born in equilibrium:**
    matter woken where it was generated stays.
    Checked on a tree: born with its bonds at rest, it sags under its weight,
@@ -341,24 +351,41 @@ Particles can be held to equalities instead
    Checked on a post, swayed and then fallen.
    Swayed, far off it is one particle of 192,
    its centre of mass within 0.3 mm, and back, its particles lie within 0.5 mm.
-   Fallen, it broke in 46 places, and is 46 particles far off;
-   back, they lie within 8 mm.
-   Asleep, it has no momentum to keep.
+   Fallen, it broke in 28 places, and is 28 particles far off;
+   back, they lie within 2 mm.
+   In motion too: a block thrown up turning,
+   split to its finest in flight, 108 particles, and merged again,
+   keeps its momentum, its angular momentum and its energy of motion
+   within a millionth split;
+   merged, its momentum as well, its angular momentum within 0.012%
+   (merged level by level, in floats),
+   and its energy but what its parts had moving past each other, 3 millionths.
 6. **What moves coarsely moves as it should, and as its parts do.**
    Checked on a block, thrown, turning, sliding and toppled,
    against answers worked out by hand (below):
    one particle within 3% of them,
    and many too, but that they slide too far.
 
-Matter in motion is neither split nor merged yet: it waits till it sleeps.
-Its momentum can be kept exactly, split or merged,
-and its angular momentum too, but then not its energy:
-a particle's inertia is its box's, an estimate,
-and its parts' do not add up to it.
-Turning as fast after, parts with more inertia between them have more energy;
-with as much angular momentum, parts with less have more.
-Inertia is to be among what adds up, a parent's the sum of its parts',
-before moving matter is split.
+**Inertia adds up where the generator's does.**
+A piece says its inertia, about its centre of mass, as it says its mass,
+and a particle's is its piece's, for how heavy it was weighed:
+not its box's, which is as large as its matter and not as spread.
+A thing counts its sites, as it does for its mass,
+and a square of things sums theirs: those add up to the bit.
+A tree whole only estimates, a pole and a ball,
+0.3% off what its wood and leaves have between them, 2% at most;
+a column of ground says its box's, and is off as the land under it is rough,
+0.4% in the valley, by mass.
+Split in motion there, matter keeps its momentum and angular momentum,
+and gains or loses energy by as much.
+Inertia cannot be weighed as mass is, the parts' made to add up to the whole's:
+most of a whole's inertia is where its parts are, which weighing does not change,
+so all it is off by falls on the little that is its parts' own,
+and theirs on their parts': of a pole halved, a quarter of its own each time.
+Tried: of the valley's split matter an eighth, by mass, and of the forest's 0.7%,
+had parts whose places alone gave more than was theirs to share.
+Only the truth adds up at every level,
+and a generator that cannot count says near it.
 
 What does not add up is what stops light:
 particles overlap, so their cross sections overstate their shadow,
@@ -402,14 +429,14 @@ a hundred or so, set moving four ways, each with an answer by hand
 
 | | by hand | one particle | to its finest |
 |---|---|---|---|
-| thrown up at 5 m/s, how high it goes | 1.274 m | 1.265 | 1.252 |
+| thrown up at 5 m/s, how high it goes | 1.274 m | 1.252 | 1.252 |
 | and when it is down again | 1.019 s | 1.017 | 1.017 |
-| thrown up turning at 2 rad/s, how far it has turned in 0.5 s | 1.000 rad | 0.997 | 0.981 |
-| sliding at 3 m/s, how far it goes | 0.765 m | 0.756 | 2.373 |
+| thrown up turning at 2 rad/s, how far it has turned in 0.5 s | 1.000 rad | 0.989 | 0.981 |
+| sliding at 3 m/s, how far it goes | 0.765 m | 0.748 | 2.373 |
 | toppled over an edge at 1 rad/s, when it lies | 1.176 s | 1.183 | 1.150 |
-| and where its middle lies | 1.875 m | 1.912 | 2.217 |
+| and where its middle lies | 1.875 m | 1.906 | 2.217 |
 
-- **One particle moves as it should**, within 2%.
+- **One particle moves as it should**, within 3%.
 - **Many particles do, but that they slide three times as far.**
   Friction holds each particle on the ground by its own weight,
   not by what stands on it:
@@ -418,10 +445,11 @@ a hundred or so, set moving four ways, each with an answer by hand
   Not worked out further; the block is what to mend it against.
 - **Started a hair apart, a ten-thousandth faster or slower,
   eleven times, each answer stays within a hundredth of itself.**
-- Air holds a particle back by how wide it is for how heavy,
+- The air held a particle back by how wide it is for how heavy,
   and width does not add up:
-  thrown up, the block loses 0.7% of its height as one particle
+  thrown up, the block lost 0.7% of its height as one particle
   and 1.7% as many.
+  By how much room its matter takes, it loses 1.7% either way.
 
 A tree felled as its finest particles and as a trunk and a crown
 was tried first, and settled nothing:
@@ -513,10 +541,6 @@ Not tried again since: some may no longer hold.
 - **Many particles slide three times as far as they should**
   (what was found, the block).
   A tree's foot slips for it, and it comes down short.
-- **Inertia is to add up**, a parent's the sum of its parts'.
-  Then matter in motion can be split and merged
-  and keep its momentum, its angular momentum and its energy (the contract);
-  now it waits till it sleeps.
 - **Nothing in play wakes coarse yet**:
   the walker's chops and pushes, and what moving matter strikes,
   wake to the finest.

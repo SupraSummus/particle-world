@@ -200,12 +200,6 @@ impl Particle {
         back(&matrix(self.turn), v)
     }
 
-    /** Its box's inertia about each of its own axes, kg m². */
-    pub fn inertia(&self) -> V3 {
-        let [x, y, z] = self.half.map(|h| (h + self.round) * (h + self.round));
-        [y + z, x + z, x + y].map(|s| self.mass * s / 3.0)
-    }
-
     /** How fast its matter goes at most, m/s: along, and turning. */
     pub fn speed(&self) -> f32 {
         length(self.vel) + length(self.spin) * (length(self.half) + self.round)
@@ -368,6 +362,23 @@ impl World {
 
     pub fn particle_mut(&mut self, p: u32) -> &mut Particle {
         self.particles[p as usize].as_mut().expect("a particle")
+    }
+
+    /** How `p` resists turning, about its own axes, kg m²: as its node's matter does, weighed; the walker as a ball. */
+    pub(crate) fn inertia(&self, p: u32) -> turn::Mat {
+        let particle = self.particle(p);
+        match self.nodes.get(particle.node as usize) {
+            Some(node) => node.matter.inertia.map(|row| row.map(|i| i as f32)),
+            None => std::array::from_fn(|i| {
+                std::array::from_fn(|j| if i == j { 0.4 * particle.mass * particle.round * particle.round } else { 0.0 })
+            }),
+        }
+    }
+
+    /** How much room `p`'s matter takes, m³. */
+    pub(crate) fn volume(&self, p: u32) -> f32 {
+        let particle = self.particle(p);
+        self.nodes.get(particle.node as usize).map_or(particle.mass / particle.material.props().density, |node| node.matter.volume as f32)
     }
 
     pub fn count(&self) -> usize {

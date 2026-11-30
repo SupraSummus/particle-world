@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use crate::generator::{Box3, Matter, NOTHING, Piece};
+use crate::generator::{Box3, Matter, NOTHING, Piece, even};
 use crate::{FINEST, Material, ROOT, size};
 
 /** How deep the soil goes. */
@@ -128,7 +128,8 @@ impl Piece for Column {
         let (x, z) = ((x0 + x1) / 2.0, (z0 + z1) / 2.0);
         let material = self.layer.material(&*self.land, x, z, 0.0);
         let centre = [x, (self.bottom + self.top) / 2.0, z];
-        Matter { mass: volume * density(material), volume, centre, material, thing: NOTHING }
+        let mass = volume * density(material);
+        Matter { mass, volume, centre, inertia: even(mass, self.sides()), material, thing: NOTHING }
     }
 
     fn bounds(&self) -> Box3 {
@@ -182,7 +183,8 @@ impl Piece for Fill {
         let volume = (0..3).map(|i| b.max[i] - b.min[i]).product::<f64>();
         let c = b.centre();
         let material = self.layer.material(&*self.land, c[0], c[2], self.top - self.max[1]);
-        Matter { mass: volume * density(material), volume, centre: c, material, thing: NOTHING }
+        let mass = volume * density(material);
+        Matter { mass, volume, centre: c, inertia: even(mass, b.sides()), material, thing: NOTHING }
     }
 
     fn bounds(&self) -> Box3 {

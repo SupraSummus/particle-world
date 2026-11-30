@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::generator::{Box3, Matter, NOTHING, Piece};
+use crate::generator::{Box3, Inertia, Matter, NOTHING, Piece, apart, even, plus, together};
 use crate::ground::square;
 use crate::noise::mix;
 use crate::{FINEST, Material, ROOT, size};
@@ -75,11 +75,12 @@ pub trait Shape: Send + Sync {
     fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool;
 }
 
-/** Sites of one material counted: how many, their centre, and the box they fill. */
+/** Sites of one material counted: how many, their centre, their inertia about it were each a kilogram, and the box they fill. */
 #[derive(Clone, Copy)]
 struct Count {
     n: u64,
     centre: [f64; 3],
+    inertia: Inertia,
     min: [i64; 3],
     max: [i64; 3],
 }
@@ -87,8 +88,10 @@ struct Count {
 /** Counts the sites of `shape` in [min, max), by material (`only` one, if said). */
 fn count<S: Shape + ?Sized>(shape: &S, (min, max): ([i64; 3], [i64; 3]), only: Option<Material>) -> Vec<(Material, Count)> {
     let frame = shape.frame();
-    // By material: how many, the sum of their places, the box they fill.
-    type Tally = (Material, u64, [f64; 3], [i64; 3], [i64; 3]);
+    // From its first site, so that sums are of small numbers.
+    let from = frame.site(min);
+    // By material: how many, the sum of their places and of what each adds to the inertia about `from`, the box they fill.
+    type Tally = (Material, u64, [f64; 3], Inertia, [i64; 3], [i64; 3]);
     let mut out: Vec<Tally> = Vec::new();
     for x in min[0]..max[0] {
         for y in min[1]..max[1] {
@@ -101,36 +104,48 @@ fn count<S: Shape + ?Sized>(shape: &S, (min, max): ([i64; 3], [i64; 3]), only: O
                 let e = match out.iter().position(|e| e.0 == m) {
                     Some(i) => &mut out[i],
                     None => {
-                        out.push((m, 0, [0.0; 3], s, s));
+                        out.push((m, 0, [0.0; 3], [[0.0; 3]; 3], s, s));
                         out.last_mut().expect("just pushed")
                     }
                 };
                 let p = frame.site(s);
+                let d = [0, 1, 2].map(|i| p[i] - from[i]);
                 e.1 += 1;
+                e.3 = plus(&e.3, &apart(1.0, d), 1.0);
                 (0..3).for_each(|i| {
-                    e.2[i] += p[i];
-                    e.3[i] = e.3[i].min(s[i]);
-                    e.4[i] = e.4[i].max(s[i] + 1);
+                    e.2[i] += d[i];
+                    e.4[i] = e.4[i].min(s[i]);
+                    e.5[i] = e.5[i].max(s[i] + 1);
                 });
             }
         }
     }
-    out.into_iter().map(|(m, n, sum, min, max)| (m, Count { n, centre: sum.map(|s| s / n as f64), min, max })).collect()
+    let counted = out.into_iter().map(|(m, n, sum, about_from, min, max)| {
+        let off = sum.map(|s| s / n as f64);
+        // About their centre, each site a cube.
+        let inertia = plus(&plus(&about_from, &apart(n as f64, off), -1.0), &even(n as f64, [FINEST; 3]), 1.0);
+        (m, Count { n, centre: [0, 1, 2].map(|i| from[i] + off[i]), inertia, min, max })
+    });
+    counted.collect()
 }
 
 /** What `shape` is by its sites counted. */
 pub fn counted<S: Shape + ?Sized>(shape: &S) -> Matter {
     let cell = FINEST.powi(3);
     let (mut mass, mut volume, mut moment, mut most) = (0.0, 0.0, [0.0; 3], (0.0, Material::Rock));
-    for (m, c) in count(shape, shape.extent(), None) {
-        let (v, w) = (c.n as f64 * cell, c.n as f64 * cell * density(m));
+    let counts = count(shape, shape.extent(), None);
+    for (m, c) in &counts {
+        let (v, w) = (c.n as f64 * cell, c.n as f64 * cell * density(*m));
         (mass, volume) = (mass + w, volume + v);
         (0..3).for_each(|i| moment[i] += w * c.centre[i]);
         if v > most.0 {
-            most = (v, m);
+            most = (v, *m);
         }
     }
-    Matter { mass, volume, centre: moment.map(|m| m / mass), material: most.1, thing: shape.thing() }
+    let centre = moment.map(|m| m / mass);
+    let parts =
+        counts.iter().map(|(m, c)| (c.n as f64 * cell * density(*m), c.centre, plus(&[[0.0; 3]; 3], &c.inertia, cell * density(*m))));
+    Matter { mass, volume, centre, inertia: together(parts, centre), material: most.1, thing: shape.thing() }
 }
 
 pub fn density(m: Material) -> f64 {
@@ -173,7 +188,15 @@ struct Sites {
 impl Piece for Sites {
     fn matter(&self) -> Matter {
         let volume = self.count.n as f64 * FINEST.powi(3);
-        Matter { mass: volume * density(self.material), volume, centre: self.count.centre, material: self.material, thing: self.thing }
+        let inertia = plus(&[[0.0; 3]; 3], &self.count.inertia, FINEST.powi(3) * density(self.material));
+        Matter {
+            mass: volume * density(self.material),
+            volume,
+            centre: self.count.centre,
+            inertia,
+            material: self.material,
+            thing: self.thing,
+        }
     }
 
     fn bounds(&self) -> Box3 {
@@ -267,7 +290,8 @@ impl Region {
 fn sum(pieces: impl Iterator<Item = (Matter, Box3)>) -> Option<(Matter, Box3)> {
     let (mut mass, mut volume, mut moment, mut heaviest) = (0.0, 0.0, [0.0; 3], (0.0, Material::Rock));
     let mut bounds: Option<Box3> = None;
-    for (m, b) in pieces {
+    let pieces: Vec<(Matter, Box3)> = pieces.collect();
+    for &(m, b) in &pieces {
         (mass, volume) = (mass + m.mass, volume + m.volume);
         (0..3).for_each(|i| moment[i] += m.mass * m.centre[i]);
         if m.mass > heaviest.0 {
@@ -276,7 +300,9 @@ fn sum(pieces: impl Iterator<Item = (Matter, Box3)>) -> Option<(Matter, Box3)> {
         let u = bounds.get_or_insert(b);
         (0..3).for_each(|i| (u.min[i], u.max[i]) = (u.min[i].min(b.min[i]), u.max[i].max(b.max[i])));
     }
-    let matter = Matter { mass, volume, centre: moment.map(|m| m / mass), material: heaviest.1, thing: NOTHING };
+    let centre = moment.map(|m| m / mass);
+    let inertia = together(pieces.iter().map(|(m, _)| (m.mass, m.centre, m.inertia)), centre);
+    let matter = Matter { mass, volume, centre, inertia, material: heaviest.1, thing: NOTHING };
     bounds.map(|b| (matter, b))
 }
 
