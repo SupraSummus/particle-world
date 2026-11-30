@@ -1,5 +1,6 @@
-//! What one sees: every particle its box, turned as it is (render.wgsl), its place made
-//! relative to the eye in fixed point before it becomes a float.
+//! What one sees: every particle its box, turned as it is, and the sky behind them, as a
+//! print (render.wgsl); a particle's place made relative to the eye in fixed point before
+//! it becomes a float.
 
 use bytemuck::{Pod, Zeroable};
 use particles::{FINEST, Pos, World, delta};
@@ -21,11 +22,9 @@ struct ViewUniform {
     forward: [f32; 4],
     sun: [f32; 4],
     lens: [f32; 4],
-    sky: [f32; 4],
+    hatch: [f32; 4],
 }
 
-/** The sky, linear. */
-const SKY: [f32; 3] = [0.42, 0.58, 0.82];
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /** Where the eye is, which way it looks, and how wide: radians the picture's longer side spans. */
@@ -65,6 +64,7 @@ impl Eye {
 
 pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
     instances: wgpu::Buffer,
@@ -112,36 +112,36 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &attributes,
         })];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("particles"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &buffers,
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: Default::default(),
-                targets: &[Some(format.add_srgb_suffix().into())],
-            }),
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        // The particles, and then the sky where none was drawn: at the far plane, where depth is as it was cleared.
+        let pipeline = |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], depth_compare| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(vertex),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some(vertex), compilation_options: Default::default(), buffers },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(format.add_srgb_suffix().into())],
+                }),
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(depth_compare),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let sky = pipeline("sky_vertex", "sky_fragment", &[], wgpu::CompareFunction::Equal);
+        let pipeline = pipeline("vertex", "fragment", &buffers, wgpu::CompareFunction::Greater);
         let capacity = 1 << 16;
         let instances = Renderer::buffer(device, capacity);
-        Renderer { pipeline, uniform, bind, instances, capacity, depth: None, drawn: 0 }
+        Renderer { pipeline, sky, uniform, bind, instances, capacity, depth: None, drawn: 0 }
     }
 
     fn buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -153,7 +153,7 @@ impl Renderer {
         })
     }
 
-    /** Draws `world` as `eye` sees it into `target`, within `area` of it (left, top, width, height), the rest the sky. */
+    /** Draws `world` as `eye` sees it into `target`, within `area` of it (left, top, width, height). */
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture, area: [u32; 4], world: &World, eye: &Eye) {
         let [right, up, forward] = eye.basis();
         let mut instances: Vec<Instance> = Vec::with_capacity(world.count());
@@ -167,9 +167,9 @@ impl Renderer {
             if at[0] * forward[0] + at[1] * forward[1] + at[2] * forward[2] < -(x * x + y * y + z * z).sqrt() {
                 continue;
             }
-            // Each particle a shade of its material's own, by its site.
+            // Each particle one of two shades of its material's own, by its site.
             let [r, g, b] = p.material.props().color;
-            let k = 0.85 + 0.3 * p.shade as f32 / 255.0;
+            let k = if p.shade < 128 { 0.92 } else { 1.08 };
             let c = |v: u8| (v as f32 * k).min(255.0) as u32;
             instances.push(Instance { at, half: p.half, turn: p.turn, color: c(r) | c(g) << 8 | c(b) << 16 | 255 << 24 });
         }
@@ -181,7 +181,7 @@ impl Renderer {
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
         let [fx, fy] = eye.lens(area[2] as f32 / area[3] as f32);
         let sun = {
-            let s = [0.45f32, 0.8, 0.35];
+            let s = [0.55f32, 0.25, 0.8];
             let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
             s.map(|x| x / l)
         };
@@ -191,8 +191,8 @@ impl Renderer {
             up: w(up),
             forward: w(forward),
             sun: w(sun),
-            lens: [fx, fy, FINEST as f32 / 20.0, 0.0012],
-            sky: w(SKY),
+            lens: [fx, fy, FINEST as f32 / 20.0, 0.002],
+            hatch: [target.height() as f32 / 100.0, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         let pixels = [target.width(), target.height()];
@@ -214,14 +214,13 @@ impl Renderer {
             target.create_view(&wgpu::TextureViewDescriptor { format: Some(target.format().add_srgb_suffix()), ..Default::default() });
         let mut encoder = device.create_command_encoder(&Default::default());
         {
-            let sky = wgpu::Color { r: SKY[0] as f64, g: SKY[1] as f64, b: SKY[2] as f64, a: 1.0 };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(sky), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth,
@@ -237,6 +236,8 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind, &[]);
             pass.set_vertex_buffer(0, self.instances.slice(..));
             pass.draw(0..18, 0..instances.len() as u32);
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
         }
         queue.submit([encoder.finish()]);
     }

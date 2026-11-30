@@ -471,8 +471,14 @@ Stiffness has one (above).
 
 ## Drawing
 
-Each particle its box, the three faces towards the eye, each shaded flat
-(`src/render.wgsl`).
+Each particle its box, the three faces towards the eye (`src/render.wgsl`),
+and all of it as a print, for what a print does is cheap:
+a face is one flat colour, one of three blocks by how the low sun strikes it,
+and what is in shade is hatched with ink.
+What is far fades into the sky behind it, the sky in bands, the sun a disc.
+It is one pass and no textures, a face's colour reckoned at its corners,
+so that a pixel costs a line of hatching, and a weak GPU will do.
+Each particle is one of two shades of its material's colour.
 
 ## What was found
 
