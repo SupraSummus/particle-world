@@ -115,9 +115,9 @@ pub enum Material {
  * it conducts; and how warm it kindles, K over the air: never, if it does
  * not burn.
  *
- * As stiff as the world's, about, but stronger: matter settling once woken
- * stretches its bonds farther than real stone or wood would bear, as a
- * correction crosses a bond an iteration.
+ * Stone and wood are as stiff and as strong as the world's, about: a bond
+ * breaks by what it carries (sim.rs). Leaves are stronger, to hold a crown
+ * to its trunk by one bond.
  */
 pub struct Props {
     pub density: f32,
@@ -152,7 +152,7 @@ impl Material {
             Props { density, color, friction, stiffness, strength, holds, passes, kindles }
         };
         // The ground holds roots; water and flesh hold nothing.
-        let (ground, wood, soft, stony, loose) = ((2e8, 8e6), (1e10, 4e8), (4e6, 1.2e6), (2e10, 4e8), (2e9, 0.0));
+        let (ground, wood, soft, stony, loose) = ((2e8, 5e5), (1e10, 4e7), (4e6, 1.2e6), (2e10, 1e6), (2e9, 0.0));
         match self {
             Material::Rock => p(1500.0, [120, 118, 112], 0.8, ground),
             Material::Soil => p(1500.0, [110, 80, 52], 0.8, ground),
@@ -236,7 +236,7 @@ impl Particle {
  * A bond holds two particles as they were to each other when bonded:
  * three points of each together, round the middle of a rod between them,
  * on its sides. It gives as the rod would, pulled and bent, and breaks
- * where a point is pulled too far apart: stretched, or bent.
+ * where a point is pulled harder than it bears, any way.
  */
 pub struct Bond {
     pub a: u32,
@@ -245,8 +245,8 @@ pub struct Bond {
     pub at: [[V3; 2]; 3],
     /** How much a point gives pulled, m/N. */
     pub compliance: f32,
-    /** How far a point is pulled apart before the bond breaks, m. */
-    pub strain: f32,
+    /** How hard a point is pulled before the bond breaks, N: a third of what the rod bears. */
+    pub bears: f32,
 }
 
 /** A node of the tree of matter: a piece, as weighed, its parts once split, else its particle. */
@@ -492,7 +492,6 @@ impl World {
         // How much it gives, a pascal pulling it, a metre long and a square metre wide.
         let give = (1.0 / ma.stiffness + 1.0 / mb.stiffness) / 2.0;
         let area = across(pa).min(across(pb));
-        let strain = ma.strength.min(mb.strength) * give * rest;
         // Round its middle, as far out as holds it bent as a square rod is: its second moment of area is its area squared over
         // 12, and three points a third of it each, r from its middle, have half its area times r squared.
         let along = d.map(|x| x / rest);
@@ -504,7 +503,7 @@ impl World {
             let out = turn::add(side.map(|x| x * c), other, s);
             [pa.local(turn::add(out, d, -0.5)), pb.local(turn::add(out, d, 0.5))]
         });
-        let bond = Bond { a, b, at, compliance: 3.0 * rest / area * give, strain };
+        let bond = Bond { a, b, at, compliance: 3.0 * rest / area * give, bears: ma.strength.min(mb.strength) * area / 3.0 };
         let id = match self.free_bonds.pop() {
             Some(i) => {
                 self.bonds[i as usize] = Some(bond);

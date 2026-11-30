@@ -1,7 +1,7 @@
 //! The physics: what is awake moves and turns, by one solver (XPBD), in
 //! substeps of one iteration each. Bonds hold particles as they were to
 //! each other, three points of each together, as stiff as their compliance
-//! lets them, and break where a point is pulled too far apart; contacts keep particles' boxes apart where they meet
+//! lets them, and break where a point is pulled harder than it bears; contacts keep particles' boxes apart where they meet
 //! (sim/meet.rs), with friction. What a point held asks, of either, is
 //! one thing (Poses::close). What is asleep is fixed: it bears
 //! what is awake on it. A particle still long enough, among neighbours as still, sleeps again.
@@ -86,10 +86,18 @@ impl Poses {
         })
     }
 
-    /** Whether the bond of `a` and `b` is broken: a point of it pulled too far apart, the way the two lie. */
-    fn broken(&self, bond: &Bond, a: usize, b: usize) -> bool {
-        let lie = sub(self.x[b], self.x[a]);
-        self.strain(bond, a, b).iter().any(|&(_, _, apart)| -dot(apart, lie) > bond.strain * length(lie))
+    /**
+     * What the bond of `a` and `b` asks at each point it holds, in a substep of `h`: its gap closed, as it gives,
+     * and no harder than it bears. How hard is, at rest, what the bond carries, about, however long the substep
+     * (README.md).
+     */
+    fn held(&self, w: &[f32], bond: &Bond, a: usize, b: usize, h: f32) -> [Option<Pull>; 3] {
+        self.strain(bond, a, b).map(|(ra, rb, apart)| self.close(w, (a, ra), (b, rb), apart, bond.compliance / (h * h), bond.bears * h * h))
+    }
+
+    /** Whether the bond of `a` and `b` is broken: a point of it asks as hard as it bears. */
+    fn broken(&self, w: &[f32], bond: &Bond, a: usize, b: usize, h: f32) -> bool {
+        self.held(w, bond, a, b, h).iter().flatten().any(|pull| pull.hard >= bond.bears * h * h)
     }
 
     /**
@@ -383,10 +391,8 @@ impl World {
                         let bond = bonds[e.bond as usize].as_ref().expect("a bond");
                         let (a, b) = if e.first { (i, j) } else { (j, i) };
                         // Its three points held: three asks.
-                        for (ra, rb, apart) in at.strain(bond, a, b) {
-                            if let Some(pull) = at.close(&w, (a, ra), (b, rb), apart, bond.compliance / (h * h), f32::MAX) {
-                                asked(&mut held, pull.moves(w[i], !e.first));
-                            }
+                        for pull in at.held(&w, bond, a, b, h).into_iter().flatten() {
+                            asked(&mut held, pull.moves(w[i], !e.first));
                         }
                         count += 3.0;
                         continue;
@@ -459,7 +465,7 @@ impl World {
         let held = edges.iter().enumerate().flat_map(|(i, e)| e.iter().map(move |e| (i, e)));
         let strained = held.filter(|(_, e)| e.bond != NONE && (e.first || e.other as usize >= awake)).filter(|&(i, e)| {
             let (bond, j) = (bonds[e.bond as usize].as_ref().expect("a bond"), e.other as usize);
-            if e.first { at.broken(bond, i, j) } else { at.broken(bond, j, i) }
+            if e.first { at.broken(&w, bond, i, j, h) } else { at.broken(&w, bond, j, i, h) }
         });
         let gone: Vec<u32> = strained.map(|(_, e)| e.bond).collect();
         self.grounded = grounded;
@@ -519,6 +525,19 @@ impl World {
         for p in sleepy {
             self.sleep(p);
         }
+    }
+
+    /** What bond `id` pulls its first end with, N, as a substep of `h` takes it, both its ends awake: its three points', summed. */
+    #[cfg(test)]
+    pub(crate) fn carried(&self, id: u32, h: f32) -> V3 {
+        let bond = self.bonds[id as usize].as_ref().expect("a bond");
+        let ends = [bond.a, bond.b].map(|p| self.particle(p));
+        let easy: Vec<Mat> = [bond.a, bond.b].iter().map(|&p| inverted(&self.inertia(p))).collect();
+        let at = Poses::new(vec![[0.0; 3], delta(ends[1].pos, ends[0].pos)], ends.iter().map(|p| p.turn).collect(), &easy);
+        at.held(&ends.map(|p| 1.0 / p.mass), bond, 0, 1, h)
+            .iter()
+            .flatten()
+            .fold([0.0; 3], |sum, pull| add(sum, pull.way, -pull.hard / (h * h)))
     }
 
     /** The first particle on the ray from `eye` along `dir` (unit), within `reach`: it and how far. */
