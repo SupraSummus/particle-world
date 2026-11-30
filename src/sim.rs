@@ -259,7 +259,9 @@ impl World {
      * moves it is its neighbours alone; particles are moved on threads,
      * each by one, and the same bit for bit on any number of them. A bond
      * is worked out by both its ends, each to the same bits (as its first
-     * end sees it), so both find it broken together.
+     * end sees it). Whether it broke is judged once, of where the step
+     * leaves its ends: broken in a substep, the two were held by nothing
+     * till contacts were found again, and sank into each other (README.md).
      */
     pub fn step(&mut self, dt: f32, substeps: usize) -> Stepped {
         let pairs = self.contacts(dt);
@@ -328,8 +330,6 @@ impl World {
         let round: Vec<f32> = all().map(|p| p.round).collect();
         let player = local[&self.player] as usize;
         let walker_falls = !self.flying;
-        // Which of each one's bonds broke: found by each of its ends, for itself.
-        let broken: Vec<Vec<AtomicBool>> = edges.iter().map(|e| e.iter().map(|_| AtomicBool::new(false)).collect()).collect();
         // The asleep that moving matter struck: to wake.
         let struck: Vec<AtomicBool> = ids.iter().map(|_| AtomicBool::new(false)).collect();
         let mut grounded = false;
@@ -371,7 +371,7 @@ impl World {
                 });
                 points
             });
-            groups.correct(&matter, &mut at, (&prev, &prev_turn), &touches, &broken);
+            groups.correct(&matter, &mut at, (&prev, &prev_turn), &touches);
             at.frames(&easy);
             let (at_was, prev, prev_turn, came, came_spin) = (&at, &prev, &prev_turn, &came, &came_spin);
             let gather = |i: usize| -> (V3, Quat, bool) {
@@ -381,22 +381,13 @@ impl World {
                 let (mut held, mut count) = (([0.0f32; 3], [0.0f32; 3]), 0.0f32);
                 let (mut met, mut pressed) = (([0.0f32; 3], [0.0f32; 3]), 0.0f32);
                 let mut grounded = false;
-                for (e, broken) in edges[i].iter().zip(&broken[i]) {
-                    if broken.load(Relaxed) {
-                        continue;
-                    }
+                for e in &edges[i] {
                     let j = e.other as usize;
                     if e.bond != NONE {
                         // As its first end sees it, by both.
                         let bond = bonds[e.bond as usize].as_ref().expect("a bond");
                         let (a, b) = if e.first { (i, j) } else { (j, i) };
                         let (ra, rb, apart, off) = at.strain(bond, a, b);
-                        // Broken where its point is pulled too far apart, the way the two lie, or bent too far.
-                        let lie = sub(at.x[b], at.x[a]);
-                        if -dot(apart, lie) > bond.strain * length(lie) || length(off) > bond.bend {
-                            broken.store(true, Relaxed);
-                            continue;
-                        }
                         // Its point held, and each turned as the other holds it: two asks. As points set
                         // apart, with no turn of its own, a bond costs half again as much (README.md).
                         let point = at.close(&w, (a, ra), (b, rb), apart, bond.compliance / (h * h), f32::MAX);
@@ -470,6 +461,16 @@ impl World {
             }
             at.frames(&easy);
         }
+        // A bond is broken where the step leaves its point pulled too far apart, the way the two lie, or the two bent too far: each
+        // once, by its first end, or its awake one.
+        let held = edges.iter().enumerate().flat_map(|(i, e)| e.iter().map(move |e| (i, e)));
+        let strained = held.filter(|(_, e)| e.bond != NONE && (e.first || e.other as usize >= awake)).filter(|&(i, e)| {
+            let (bond, j) = (bonds[e.bond as usize].as_ref().expect("a bond"), e.other as usize);
+            let (a, b) = if e.first { (i, j) } else { (j, i) };
+            let ((_, _, apart, off), lie) = (at.strain(bond, a, b), sub(at.x[b], at.x[a]));
+            -dot(apart, lie) > bond.strain * length(lie) || length(off) > bond.bend
+        });
+        let gone: Vec<u32> = strained.map(|(_, e)| e.bond).collect();
         self.grounded = grounded;
         let struck = ids.iter().zip(&struck).filter(|(_, s)| s.load(Relaxed)).map(|(&p, _)| p);
         self.struck.extend(struck);
@@ -486,10 +487,6 @@ impl World {
                 (p.anchor, p.calm) = ((p.pos, p.turn), 0.0);
             }
         }
-        let mut gone: Vec<u32> =
-            edges.iter().zip(&broken).flat_map(|(e, b)| e.iter().zip(b).filter(|(_, b)| b.load(Relaxed)).map(|(e, _)| e.bond)).collect();
-        gone.sort_unstable();
-        gone.dedup();
         let bonds = edges.iter().flatten().filter(|e| e.bond != NONE).count();
         let stepped = Stepped { contacts: pairs.len(), bonds, broken: gone.len() };
         for id in gone {

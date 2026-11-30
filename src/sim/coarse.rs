@@ -13,8 +13,6 @@
 //! own, strained as far and as stiff as their iterations take it to be,
 //! lest the two fight (README.md).
 
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-
 use super::{Edge, Point, Poses, spread};
 use crate::turn::{Mat, V3, add, dot, sub, turned};
 use crate::{Bond, NONE};
@@ -179,14 +177,7 @@ impl Groups {
      * groups, coarsest first: each level's moves that best settle what
      * the moves before left unsettled. `touches`: where each pair meets.
      */
-    pub(super) fn correct(
-        &self,
-        matter: &Matter,
-        at: &mut Poses,
-        was: (&[V3], &[Mat]),
-        touches: &[Vec<Point>],
-        broken: &[Vec<AtomicBool>],
-    ) {
+    pub(super) fn correct(&self, matter: &Matter, at: &mut Poses, was: (&[V3], &[Mat]), touches: &[Vec<Point>]) {
         let Some(finest) = self.levels.first() else { return };
         // About where each group is now: a particle alone does not turn.
         let centre = finest.centres(matter, &at.x);
@@ -204,9 +195,6 @@ impl Groups {
             // Not bonds within a group: one pulls its ends alike and opposite, no force on the group, nor a turn.
             for &k in &self.edges[self.from[i]..self.from[i + 1]] {
                 let e = &matter.edges[i][k as usize];
-                if broken[i][k as usize].load(Relaxed) {
-                    continue;
-                }
                 if e.bond != NONE {
                     // Pulled back to where the other's point is, and turned back to as the other holds it.
                     let (ri, apart, turned, stiff, stiff_turn) = matter.hold(poses, i, e);
