@@ -9,12 +9,15 @@
 //! then each particle settles its own (sim.rs).
 //!
 //! What is settled is a substep's: the particles as near where they would
-//! go as their constraints let them, each constraint as stiff as the
-//! particles' own iterations take it to be, lest the two fight
-//! (README.md).
+//! go as their constraints let them. Each constraint is the particles'
+//! own, strained as far and as stiff as their iterations take it to be,
+//! lest the two fight (README.md).
 
-use super::{Edge, sub};
-use crate::NONE;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use super::{Edge, Point, Poses, spread};
+use crate::turn::{Mat, V3, add, dot, sub, turned};
+use crate::{Bond, NONE};
 
 type V6 = [f64; 6];
 type M6 = [[f64; 6]; 6];
@@ -49,52 +52,56 @@ struct Level {
     off: Vec<Vec<(u32, M6)>>,
 }
 
-/** The awake particles' masses, boxes and constraints: what the groups are made of. */
+/** The awake particles' masses, inertias about the world's axes, and constraints: what the groups are made of. */
 pub(super) struct Matter<'a> {
     pub awake: usize,
     pub w: &'a [f32],
-    pub half: &'a [[f32; 3]],
+    /** How easily each turns, the way it turns most easily. */
+    pub nimble: &'a [f32],
+    pub inertia: &'a [Mat],
     pub edges: &'a [Vec<Edge>],
+    pub bonds: &'a [Option<Bond>],
     pub h: f32,
     pub substeps: usize,
     pub threads: usize,
 }
 
 impl Matter<'_> {
+    /** Whether particle `i` is bonded to any: one bonded to none is of no group. */
+    fn bonded(&self, i: usize) -> bool {
+        self.edges[i].iter().any(|e| e.bond != NONE)
+    }
+
     /**
-     * Edge `e` of particle `i` linearised at `x`: the way that pushing `i`
-     * along stretches it or eases it, how far from settled it is (less
-     * than 0 too short, or too near), and how stiff. A contact only while
-     * pressed in: it pushes, never holds.
+     * The bond `e` of particle `i`, as its group takes it, `at` where the
+     * particles are: what the particles settle (Poses::strain), as `i`
+     * sees it. From its centre to where the bond holds; how far its point
+     * is from the other's, and how it is turned past where the other
+     * holds it; and how stiff the bond is, pulled and turned: as one
+     * iteration takes it to be to the two. Pulled along the line between
+     * them, they only move; across it, and turned, they turn too, as
+     * easily as they turn the way they turn most easily: so never
+     * stiffer to a group than to its particles.
      */
-    fn law(&self, x: &[[f32; 3]], i: usize, e: &Edge) -> Option<([f64; 3], f64, f64)> {
-        let j = e.other as usize;
-        let d = sub(x[i], x[j]);
-        let w = f64::from(self.w[i] + self.w[j]);
-        if e.bond != NONE {
-            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            if len < 1e-9 {
-                return None;
-            }
-            let stiff = 1.0 / (f64::from(e.compliance) / f64::from(self.h * self.h) + w);
-            return Some((d.map(|d| f64::from(d / len)), f64::from(len - e.rest), stiff));
-        }
-        // As the contact in sim.rs, of boxes: overlapping, out the shortest way.
-        let gap: [f32; 3] = [0, 1, 2].map(|a| d[a].abs() - e.rest * (self.half[i][a] + self.half[j][a]));
-        if gap.iter().any(|&g| g >= 0.0) {
-            return None;
-        }
-        let a = (0..3).max_by(|&a, &b| gap[a].total_cmp(&gap[b])).expect("an axis");
-        let mut n = [0.0; 3];
-        n[a] = f64::from(d[a].signum());
-        Some((n, f64::from(gap[a]), 1.0 / w))
+    fn hold(&self, at: &Poses, i: usize, e: &Edge) -> (V3, V3, V3, [[f64; 3]; 3], f64) {
+        let (j, bond) = (e.other as usize, self.bonds[e.bond as usize].as_ref().expect("a bond"));
+        let (ra, rb, apart, off) = if e.first { at.strain(bond, i, j) } else { at.strain(bond, j, i) };
+        let (ri, rj, side) = if e.first { (ra, rb, 1.0) } else { (rb, ra, -1.0) };
+        let stiff = |give: f32, compliance: f32| 1.0 / (f64::from(give) + f64::from(compliance) / f64::from(self.h * self.h));
+        let (give, turning) = (self.w[i] + self.w[j], self.nimble[i] + self.nimble[j]);
+        let along = stiff(give, bond.compliance);
+        let across = stiff(give + dot(ri, ri) * self.nimble[i] + dot(rj, rj) * self.nimble[j], bond.compliance);
+        let between = sub(ri, rj);
+        let n = between.map(|c| f64::from(c) / f64::from(dot(between, between).sqrt()).max(1e-9));
+        let pulled = std::array::from_fn(|a| std::array::from_fn(|b| (along - across) * n[a] * n[b] + if a == b { across } else { 0.0 }));
+        (ri, apart.map(|c| c * side), off.map(|c| c * side), pulled, stiff(turning, bond.twist))
     }
 }
 
 impl Groups {
-    /** The groups of `matter` at `x`, at `at` in fixed point: the cells they are in. */
-    pub(super) fn new(matter: &Matter, x: &[[f32; 3]], at: &[crate::Pos]) -> Groups {
-        let n = matter.awake;
+    /** The groups of `matter`, `poses` where it is; `at` in fixed point: the cells they are in. */
+    pub(super) fn new(matter: &Matter, poses: &Poses, at: &[crate::Pos]) -> Groups {
+        let (n, x) = (matter.awake, &poses.x);
         // Cells are as wide as a power of two units: which one is a shift (World::cell).
         let cell = |i: usize, level: u8| {
             let bits = ((crate::size(level) * crate::UNIT) as i64).trailing_zeros();
@@ -144,7 +151,7 @@ impl Groups {
             }
             count = groups as usize;
             let next = match levels.last_mut() {
-                None => Level::new(matter, x, of, count),
+                None => Level::new(matter, poses, of, count),
                 Some(below) => Level::above(below, matter, x, of, count),
             };
             levels.push(next);
@@ -166,43 +173,55 @@ impl Groups {
     }
 
     /**
-     * Moves the awake particles at `x`, which would go to `ahead`, by their
+     * Moves the awake particles `at`, where they would go, by their
      * groups, coarsest first: each level's moves that best settle what
-     * the moves before left unsettled.
+     * the moves before left unsettled. `touches`: where each pair meets.
      */
-    pub(super) fn correct(&self, matter: &Matter, x: &mut [[f32; 3]], ahead: &[[f32; 3]], broken: &[Vec<bool>]) {
+    pub(super) fn correct(&self, matter: &Matter, at: &mut Poses, touches: &[Vec<Point>], broken: &[Vec<AtomicBool>]) {
         let Some(finest) = self.levels.first() else { return };
         // About where each group is now: a particle alone does not turn.
-        let centre = finest.centres(matter, x);
-        // What is unsettled, a force on each particle; and how stiff its
-        // contacts pressed in now are, the other end held: found on threads.
+        let centre = finest.centres(matter, &at.x);
+        // What is unsettled, a force on each particle's group, and a turn
+        // about its centre; and how stiff its contacts pressed in now are,
+        // the other end held: found on threads.
+        let poses = &*at;
         let each = |i: usize| {
-            let m = 1.0 / f64::from(matter.w[i]);
-            let mut f = [0, 1, 2].map(|a| -m * f64::from(x[i][a] - ahead[i][a]));
-            let mut k = [[0.0; 3]; 3];
-            // Not bonds within a group: one pulls its ends alike and opposite, along the line through them, no force on the group, nor a turn.
-            for &at in &self.edges[self.from[i]..self.from[i + 1]] {
-                let (e, broken) = (&matter.edges[i][at as usize], broken[i][at as usize]);
-                if broken {
+            let (x, centre) = (&poses.x, centre[finest.of[i] as usize]);
+            let (mut f, mut pressed) = ([0.0; 6], None);
+            // A particle bonded to none is of no group: it settles its own.
+            if !matter.bonded(i) {
+                return (f, pressed);
+            }
+            // Not bonds within a group: one pulls its ends alike and opposite, no force on the group, nor a turn.
+            for &k in &self.edges[self.from[i]..self.from[i + 1]] {
+                let e = &matter.edges[i][k as usize];
+                if broken[i][k as usize].load(Relaxed) {
                     continue;
                 }
-                let Some((n, c, stiff)) = matter.law(x, i, e) else { continue };
-                (0..3).for_each(|a| f[a] -= stiff * c * n[a]);
-                if e.bond == NONE {
-                    (0..3).for_each(|a| (0..3).for_each(|b| k[a][b] += stiff * n[a] * n[b]));
+                if e.bond != NONE {
+                    // Pulled back to where the other's point is, and turned back to as the other holds it.
+                    let (ri, apart, turned, stiff, stiff_turn) = matter.hold(poses, i, e);
+                    let pull: [f64; 3] = std::array::from_fn(|a| -(0..3).map(|b| stiff[a][b] * f64::from(apart[b])).sum::<f64>());
+                    let twist = cross(arm(add(x[i], ri, 1.0), centre), pull);
+                    (0..3).for_each(|a| (f[a], f[a + 3]) = (f[a] + pull[a], f[a + 3] + twist[a] - stiff_turn * f64::from(turned[a])));
+                    continue;
+                }
+                // A contact only pushes, where the two meet: as stiff as their own iterations take it to be.
+                let j = e.other as usize;
+                for point in &touches[e.pair as usize] {
+                    let (n, ri, rj, _) = poses.touch(i, j, point, e.first);
+                    let (_, give) = poses.give(matter.w, (i, ri), (j, rj), n);
+                    let (stiff, n) = (f64::from(1.0 / give), n.map(f64::from));
+                    let from = arm(add(x[i], ri, 1.0), centre);
+                    let lever = lever(from, n);
+                    (0..6).for_each(|a| f[a] += stiff * f64::from(point.depth) * lever[a]);
+                    let k: [[f64; 3]; 3] = std::array::from_fn(|a| std::array::from_fn(|b| stiff * n[a] * n[b]));
+                    add_point(pressed.get_or_insert([[0.0; 6]; 6]), &k, from, from);
                 }
             }
-            (f, k)
+            (f, pressed)
         };
-        let chunk = matter.awake.div_ceil(matter.threads).max(256);
-        let found: Vec<([f64; 3], [[f64; 3]; 3])> = std::thread::scope(|s| {
-            let each = &each;
-            let parts: Vec<_> = (0..matter.awake)
-                .step_by(chunk)
-                .map(|a| s.spawn(move || (a..(a + chunk).min(matter.awake)).map(each).collect::<Vec<_>>()))
-                .collect();
-            parts.into_iter().flat_map(|t| t.join().expect("forces")).collect()
-        });
+        let found: Vec<(V6, Option<M6>)> = spread(matter.threads, matter.awake, 256, each);
         let mut rest: Vec<V6> = vec![[0.0; 6]; centre.len()];
         // Each level's blocks with the contacts pressed in now: a contact
         // left out, groups would press into what it meets, and what is
@@ -210,10 +229,10 @@ impl Groups {
         let mut pressed: Vec<Option<M6>> = vec![None; centre.len()];
         for (i, (f, k)) in found.iter().enumerate() {
             let g = finest.of[i] as usize;
-            let t = cross(arm(x[i], centre[g]), *f);
-            (0..3).for_each(|a| (rest[g][a], rest[g][a + 3]) = (rest[g][a] + f[a], rest[g][a + 3] + t[a]));
-            if k.iter().flatten().any(|&v| v != 0.0) {
-                add_point(pressed[g].get_or_insert([[0.0; 6]; 6]), k, arm(x[i], centre[g]));
+            (0..6).for_each(|a| rest[g][a] += f[a]);
+            if let Some(k) = k {
+                let into = pressed[g].get_or_insert([[0.0; 6]; 6]);
+                (0..6).for_each(|r| (0..6).for_each(|c| into[r][c] += k[r][c]));
             }
         }
         // Up the levels, each group's moved as the group it is in moves;
@@ -240,15 +259,17 @@ impl Groups {
             }
         }
         let moves = self.cycle(0, &rest, &blocks);
-        for (i, x) in x.iter_mut().enumerate().take(matter.awake) {
+        for i in (0..matter.awake).filter(|&i| matter.bonded(i)) {
             let g = finest.of[i] as usize;
             let m = &moves[g];
-            let turn = cross([m[3], m[4], m[5]], arm(*x, centre[g]));
+            let turn = cross([m[3], m[4], m[5]], arm(at.x[i], centre[g]));
             let d = [0, 1, 2].map(|a| m[a] + turn[a]);
             // No farther than contacts looked this step: past that, what it would meet is unseen.
             let far = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * matter.substeps as f64;
             let k = if far > super::MARGIN as f64 { super::MARGIN as f64 / far } else { 1.0 };
-            (0..3).for_each(|a| x[a] += (d[a] * k) as f32);
+            (0..3).for_each(|a| at.x[i][a] += (d[a] * k) as f32);
+            // Turned as its group is.
+            at.q[i] = turned(at.q[i], [3, 4, 5].map(|a| (m[a] * k) as f32));
         }
     }
 
@@ -324,22 +345,21 @@ impl Level {
         level
     }
 
-    fn new(matter: &Matter, x: &[[f32; 3]], of: Vec<u32>, groups: usize) -> Level {
+    fn new(matter: &Matter, at: &Poses, of: Vec<u32>, groups: usize) -> Level {
+        let x = &at.x;
         let mut level = Level::bare(matter, x, of, groups);
         let mut block = std::mem::take(&mut level.block);
         // Inertia: each particle's mass where it is, and its box's own, turning.
         for i in 0..matter.awake {
             let (g, m) = (level.of[i] as usize, 1.0 / f64::from(matter.w[i]));
             let r = level.arm(x, i);
-            let h = matter.half[i].map(f64::from);
-            let own = [h[1] * h[1] + h[2] * h[2], h[0] * h[0] + h[2] * h[2], h[0] * h[0] + h[1] * h[1]].map(|s| m * s / 3.0);
             let b = &mut block[g];
             let rr = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
             for a in 0..3 {
                 b[a][a] += m;
-                b[a + 3][a + 3] += m * rr + own[a];
+                b[a + 3][a + 3] += m * rr;
                 for c in 0..3 {
-                    b[a + 3][c + 3] -= m * r[a] * r[c];
+                    b[a + 3][c + 3] += f64::from(matter.inertia[i][a][c]) - m * r[a] * r[c];
                 }
             }
             let s = skew(r);
@@ -351,24 +371,26 @@ impl Level {
             }
         }
         // Bonds: each once, from its lower end, or its awake one. One within
-        // a group is neither stretched nor pressed by its moving: it adds nothing.
+        // a group is not strained by its moving: it adds nothing. One between
+        // two holds a point of each together, every way alike, and each
+        // turned as the other.
         for (i, edges) in matter.edges.iter().enumerate().take(matter.awake) {
             for e in edges {
                 let j = e.other as usize;
                 if e.bond == NONE || (j < matter.awake && (j < i || level.of[i] == level.of[j])) {
                     continue;
                 }
-                let Some((n, _, stiff)) = matter.law(x, i, e) else { continue };
-                let (gi, a) = (level.of[i] as usize, level.lever(x, i, n));
-                if j >= matter.awake {
-                    add_outer(&mut block[gi], stiff, &a, &a);
-                    continue;
+                let (ri, _, _, stiff, stiff_turn) = matter.hold(at, i, e);
+                // Where it holds, from each one's group's centre: one point, as they were bonded.
+                let held = add(x[i], ri, 1.0);
+                let (gi, from_i) = (level.of[i] as usize, arm(held, level.centre[level.of[i] as usize]));
+                add_hold(&mut block[gi], &stiff, stiff_turn, 1.0, from_i, from_i);
+                if j < matter.awake {
+                    let (gj, from_j) = (level.of[j] as usize, arm(held, level.centre[level.of[j] as usize]));
+                    add_hold(&mut block[gj], &stiff, stiff_turn, 1.0, from_j, from_j);
+                    add_hold(neighbour(&mut level.off[gi], gj as u32), &stiff, stiff_turn, -1.0, from_i, from_j);
+                    add_hold(neighbour(&mut level.off[gj], gi as u32), &stiff, stiff_turn, -1.0, from_j, from_i);
                 }
-                let (gj, b) = (level.of[j] as usize, level.lever(x, j, n));
-                add_outer(&mut block[gi], stiff, &a, &a);
-                add_outer(&mut block[gj], stiff, &b, &b);
-                add_outer(neighbour(&mut level.off[gi], gj as u32), -stiff, &a, &b);
-                add_outer(neighbour(&mut level.off[gj], gi as u32), -stiff, &b, &a);
             }
         }
         level.off.iter_mut().for_each(|o| o.sort_unstable_by_key(|(k, _)| *k));
@@ -421,12 +443,12 @@ impl Level {
     fn arm(&self, x: &[[f32; 3]], i: usize) -> [f64; 3] {
         arm(x[i], self.centre[self.of[i] as usize])
     }
+}
 
-    /** How its group's move moves particle `i` along `n`: along, and turning. */
-    fn lever(&self, x: &[[f32; 3]], i: usize, n: [f64; 3]) -> V6 {
-        let t = cross(self.arm(x, i), n);
-        [n[0], n[1], n[2], t[0], t[1], t[2]]
-    }
+/** How a group's move moves a point `arm` from its centre along `n`: along, and turning. */
+fn lever(arm: [f64; 3], n: [f64; 3]) -> V6 {
+    let t = cross(arm, n);
+    [n[0], n[1], n[2], t[0], t[1], t[2]]
 }
 
 fn sub64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -446,17 +468,34 @@ fn skew(r: [f64; 3]) -> [[f64; 3]; 3] {
     [[0.0, -r[2], r[1]], [r[2], 0.0, -r[0]], [-r[1], r[0], 0.0]]
 }
 
-/** `k`, a stiffness at a point `arm` from a group's centre, as its group's block. */
-fn add_point(block: &mut M6, k: &[[f64; 3]; 3], arm: [f64; 3]) {
-    // How the group's move moves the point: along, and turned (t - [arm]× ω).
-    let s = skew(arm);
-    let p: [[f64; 6]; 3] = std::array::from_fn(|a| std::array::from_fn(|c| if c < 3 { f64::from(u8::from(a == c)) } else { -s[a][c - 3] }));
-    let kp: [[f64; 6]; 3] = std::array::from_fn(|a| std::array::from_fn(|c| (0..3).map(|b| k[a][b] * p[b][c]).sum()));
+/**
+ * `k`, a stiffness between a point `row` from one group's centre and a
+ * point `column` from another's, or the same one's, as the block joining
+ * the two.
+ */
+fn add_point(block: &mut M6, k: &[[f64; 3]; 3], row: [f64; 3], column: [f64; 3]) {
+    // How a group's move moves a point: along, and turned (t - [arm]× ω).
+    let moved = |arm: [f64; 3]| -> [[f64; 6]; 3] {
+        let s = skew(arm);
+        std::array::from_fn(|a| std::array::from_fn(|c| if c < 3 { f64::from(u8::from(a == c)) } else { -s[a][c - 3] }))
+    };
+    let (pr, pc) = (moved(row), moved(column));
+    let kp: [[f64; 6]; 3] = std::array::from_fn(|a| std::array::from_fn(|c| (0..3).map(|b| k[a][b] * pc[b][c]).sum()));
     for r in 0..6 {
         for c in 0..6 {
-            block[r][c] += (0..3).map(|a| p[a][r] * kp[a][c]).sum::<f64>();
+            block[r][c] += (0..3).map(|a| pr[a][r] * kp[a][c]).sum::<f64>();
         }
     }
+}
+
+/**
+ * A bond, as stiff as `stiff` pulled and `turn` turned, holding points
+ * `row` and `column` from two groups' centres: as the block joining the
+ * two, `sign` -1; or a group's own, 1.
+ */
+fn add_hold(block: &mut M6, stiff: &[[f64; 3]; 3], turn: f64, sign: f64, row: [f64; 3], column: [f64; 3]) {
+    add_point(block, &stiff.map(|r| r.map(|k| k * sign)), row, column);
+    (3..6).for_each(|a| block[a][a] += turn * sign);
 }
 
 /** The block joining a group to `k`, among its neighbours', added if new. */
@@ -486,14 +525,6 @@ fn transposed(m: &M6) -> M6 {
 
 fn product(a: &M6, b: &M6) -> M6 {
     std::array::from_fn(|i| std::array::from_fn(|j| (0..6).map(|k| a[i][k] * b[k][j]).sum()))
-}
-
-fn add_outer(m: &mut M6, k: f64, a: &V6, b: &V6) {
-    for r in 0..6 {
-        for c in 0..6 {
-            m[r][c] += k * a[r] * b[c];
-        }
-    }
 }
 
 fn times(m: &M6, v: &V6) -> V6 {

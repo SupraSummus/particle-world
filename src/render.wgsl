@@ -1,4 +1,4 @@
-// Particles drawn as their boxes, along the world's axes: of each only the
+// Particles drawn as their boxes, each turned as it is: of each only the
 // three faces towards the eye, so none hides another of its own, and the
 // GPU keeps its early depth test. Each face shaded flat, by the sun and
 // the sky. Places are relative to the eye; depth reversed, the far plane
@@ -20,7 +20,14 @@ struct View {
 struct Particle {
     @location(0) at: vec3f,
     @location(1) half: vec3f,
-    @location(2) color: u32,
+    // How it is turned: a quaternion, its frame to the world's.
+    @location(2) turn: vec4f,
+    @location(3) color: u32,
+}
+
+// `v` turned by the quaternion `q`.
+fn turned(q: vec4f, v: vec3f) -> vec3f {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
 struct Face {
@@ -36,12 +43,15 @@ fn vertex(@builtin(vertex_index) i: u32, particle: Particle) -> Face {
     let k = i % 6u;
     let u = select(-1.0, 1.0, k == 1u || k == 4u || k == 5u);
     let v = select(-1.0, 1.0, k == 2u || k == 3u || k == 5u);
-    var n = vec3f(0.0);
-    n[a] = select(1.0, -1.0, p[a] > 0.0);
-    var corner = n;
+    // In its own frame: where the eye is from it tells which side.
+    let eye = turned(vec4f(-particle.turn.xyz, particle.turn.w), -p);
+    var side = vec3f(0.0);
+    side[a] = select(-1.0, 1.0, eye[a] > 0.0);
+    var corner = side;
     corner[(a + 1u) % 3u] = u;
     corner[(a + 2u) % 3u] = v;
-    let at = p + corner * particle.half;
+    let n = turned(particle.turn, side);
+    let at = p + turned(particle.turn, corner * particle.half);
     let c = vec3f(dot(at, view.right.xyz), dot(at, view.up.xyz), dot(at, view.forward.xyz));
     var out: Face;
     out.clip = vec4f(c.x * view.lens.x, c.y * view.lens.y, view.lens.z, c.z);

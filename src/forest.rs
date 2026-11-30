@@ -18,7 +18,7 @@ pub const BASE: f64 = 1024.0;
 const SPACING: f64 = 7.0;
 const TALLEST: f64 = 15.0;
 const WIDEST: f64 = 3.2;
-/** How deep roots go. */
+/** How deep roots go, unless a tree says. */
 const ROOTS: f64 = 1.5;
 /** How much of a crown is leaves. */
 const LEAFY: f64 = 0.45;
@@ -32,6 +32,8 @@ pub struct Tree {
     pub trunk: f64,
     pub crown: [f64; 3],
     pub crown_radius: f64,
+    /** How deep its roots go. */
+    pub roots: f64,
     pub seed: u64,
 }
 
@@ -39,7 +41,7 @@ impl Tree {
     /** A tree standing at `base`, its crown `crown_radius` wide (0 none). */
     pub fn new(id: u32, base: [f64; 3], height: f64, trunk: f64, crown_radius: f64, seed: u64) -> Tree {
         let crown = [base[0], base[1] + height - crown_radius * 0.7, base[2]];
-        Tree { id, base, height, trunk, crown, crown_radius, seed }
+        Tree { id, base, height, trunk, crown, crown_radius, roots: ROOTS, seed }
     }
 
     pub fn piece(self) -> Arc<dyn Piece> {
@@ -50,12 +52,12 @@ impl Tree {
 impl Shape for Tree {
     /** Its lattice, from its roots. */
     fn frame(&self) -> Frame {
-        Frame { origin: [self.base[0], self.base[1] - ROOTS, self.base[2]], yaw: 0.0 }
+        Frame { origin: [self.base[0], self.base[1] - self.roots, self.base[2]], yaw: 0.0 }
     }
 
     fn extent(&self) -> ([i64; 3], [i64; 3]) {
         let r = self.crown_radius.max(self.trunk);
-        let top = (self.height + ROOTS).max(self.crown[1] - self.base[1] + ROOTS + self.crown_radius);
+        let top = (self.height + self.roots).max(self.crown[1] - self.base[1] + self.roots + self.crown_radius);
         let cell = |m: f64| (m / FINEST).floor() as i64;
         ([cell(-r), 0, cell(-r)], [cell(r) + 1, cell(top) + 1, cell(r) + 1])
     }
@@ -82,11 +84,11 @@ impl Shape for Tree {
         let n = (self.trunk / FINEST).ceil() as i64;
         let slice = (-n..n).flat_map(|i| (-n..n).map(move |k| (i, k)));
         let disc = slice.filter(|&(i, k)| (i as f64 + 0.5).hypot(k as f64 + 0.5) * FINEST <= self.trunk).count();
-        let layers = ((self.height + ROOTS) / FINEST - 0.5).floor() + 1.0;
+        let layers = ((self.height + self.roots) / FINEST - 0.5).floor() + 1.0;
         let wood = disc as f64 * layers * FINEST.powi(3);
         let leaves = LEAFY * 4.0 / 3.0 * std::f64::consts::PI * self.crown_radius.powi(3);
         let (mw, ml) = (wood * density(Material::Wood), leaves * density(Material::Leaves));
-        let trunk = [self.base[0], self.base[1] + (self.height - ROOTS) / 2.0, self.base[2]];
+        let trunk = [self.base[0], self.base[1] + (self.height - self.roots) / 2.0, self.base[2]];
         let centre = [0, 1, 2].map(|i| (trunk[i] * mw + self.crown[i] * ml) / (mw + ml));
         let material = if leaves > 0.0 { Material::Leaves } else { Material::Wood };
         Matter { mass: mw + ml, volume: wood + leaves, centre, material, thing: self.id }

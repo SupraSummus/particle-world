@@ -21,12 +21,17 @@ The window is like parallax-world's, and its panel lists the keys
 ## The model
 
 One primitive, the particle:
-a portion of matter with a place, a velocity, a mass and a material,
-and one colour.
+a portion of matter, a rigid frame:
+a place and how it is turned, how fast it goes and turns,
+a mass, a box in its own frame and that box's inertia,
+a material, and one colour.
+The same at every level of detail:
+a trunk far off is one particle, and falls as one.
 Matter of two colours in one piece is not two particles overlapping:
 roof tiles' centre of mass is near the house's middle, not on its roof.
 How a coarse particle shows more than one colour is left open.
-One interaction: bonds, which keep their length and break stretched too far,
+One interaction: bonds, which hold two particles as they were to each other
+and break stretched or bent too far,
 and contacts, which keep particles apart.
 One solver, XPBD, in substeps of one iteration each
 (`src/sim.rs`).
@@ -36,7 +41,8 @@ as exact everywhere in the world.
 The solver sees only differences between places,
 taken in fixed point and then made floats, small.
 
-**A particle is a box** along the world's axes,
+**A particle is a box** in its own frame (`src/turn.rs`),
+born along the world's axes, so nothing generated is turned,
 as large as its piece says (`sides` in `src/generator.rs`).
 It meets others, is struck by rays, is drawn and casts shadow as it is:
 what one sees of it is what there is,
@@ -50,10 +56,11 @@ was a ball wider than the trunk, with gaps between the balls,
 and the ground a heap of them.
 Other pieces, mostly empty (a square of trees far off),
 are boxes of their bounds' proportions, as large as their matter.
-A thing turned on its lattice keeps its height and its footprint's area;
-a particle has no orientation of its own to turn with,
-as it does not turn, its neighbours do.
-Bonds have no size: their length is the distance at birth.
+A thing turned on its lattice keeps its height and its footprint's area:
+its particles are born unturned still.
+Particles were points with boxes that did not turn,
+and what turned was groups of them:
+the primitive was already the group.
 
 **Born overlapping stays so.**
 Pieces of different things overlap (roots in the ground):
@@ -64,21 +71,38 @@ so what was generated overlapping rests as it was,
 and nothing comes closer.
 Kept no closer than they were as each step began,
 a house sank into the ground, pressed in a little more each step.
-Overlapping, a contact pushes out the shortest way, along an axis;
-the walker is a ball, a box rounded, to roll up the steps it walks into.
+Two boxes meet where each one's corners are in the other (`src/sim/meet.rs`),
+so a pole lying on the ground lies on four points and does not rock,
+and are pushed apart the shortest way out:
+along an axis of either, or across an edge of each.
+The walker is a ball, to roll up the steps it walks into.
+How much of two boxes born overlapping is kept apart
+is judged of them as generated, unturned:
+of matter that has moved apart since (below), all of it is.
+
+**A contact stops, it does not throw.**
+What is pressed in is pushed out, however it came to be,
+and what is pushed goes on as fast as it was pushed:
+so each contact takes back the speed it gave the two apart,
+past what they came with (below, how much of it each particle takes).
+Left in, a box in a hole as wide (loose ground), turned a little,
+was turned back and forth for ever, faster,
+and ground woken under a felled tree woke the ground around it, without end.
 
 **The solver is local.**
 Its iterations are Jacobi's, not Gauss–Seidel's, and gathered:
-each awake particle reads its neighbours' places as they were,
-works out its own correction from each of its bonds and contacts,
+each awake particle reads its neighbours' places and turns as they were,
+works out its own correction, along and turning,
+from each of its bonds and contacts,
 in an order of its own, and takes their mean.
 What moves a particle is its neighbours alone;
 particles are moved on threads,
 the same bit for bit on any number of them.
-A bond is worked out by both its ends, each to the same bits,
+A bond is worked out by both its ends, each as its first end sees it,
+to the same bits,
 so both find it broken together: twice the work, and no waiting.
 Sleep is local too:
-a particle that has kept within 3 cm of where it was for a second,
+a particle none of whose matter has gone 3 cm for a second, along or turning,
 among bonded neighbours as still, sleeps,
 and is fixed from then on, bearing what is bonded to it.
 The air holds each particle back by how wide it is for how heavy,
@@ -92,10 +116,17 @@ Its levels are not the tree of detail, which is how matter was generated:
 they are groups of awake matter, by the cells of the grids that find it
 and by what is bonded within each, made anew each step,
 so what is cut apart is two groups at once.
-A group moves as a rigid piece, and turns:
-particles do not turn, groups of them do.
-A bond is as stiff to a group as one iteration takes it to be to a particle:
+A group moves as a rigid piece, and turns, its particles with it.
+A particle bonded to none is of no group, and settles its own:
+moved by a group of one, loose ground was thrown out of what it was pressed into.
+A bond is to a group what it is to its particles:
+a point of each held together, and each turned as the other,
+strained as far (`strain` in `src/sim.rs`),
+and as stiff as one iteration takes it to be to the two,
+along the line between them and across it:
 stiffer, the two pulled toward different rests, and fed the motion energy.
+It was a rod between the two to a group, as bonds were before particles turned:
+one bond, two laws.
 A contact only pushes, and a linear system does not know that:
 it is among what groups settle each substep while pressed in.
 Left out, groups pressed into what it meets,
@@ -103,14 +134,30 @@ and what was pushed out again flew off;
 kept in for a step, they held down what lifted off it,
 and a cut post would not topple.
 Friction is as strong as the push, by groups or by particles,
-and its mean is over contacts alone:
-over bonds too, it was as weak as they are many, and a fallen post slid on.
+wherever two were pressed together as the substep began:
+where groups had pushed them apart already it was left out,
+and a tree of two particles, a group, slid on what it lay on.
+**Of what the points it meets others at ask of it, a particle takes the mean**,
+over those that ask:
+to be pushed out, to be held from sliding, to give back the speed it was given.
+One rule, thrice, and apart from its bonds':
+over bonds too, a contact is as weak as they are many.
+So friction was already, or a fallen post slid on;
+the push was not, and a tree sank into the ground it fell on
+by as much as its particles have bonds,
+softer to its particles than to the groups they are of.
 
 **Matter is born asleep, as generated,** in equilibrium.
 Only what is struck wakes:
-a chop, a push, or moving matter,
+by a chop, a push, or matter that comes at it faster than a metre a second
+where the two meet,
 and with what is struck, all of one piece of matter with it
 (`wake` in `src/lib.rs`).
+Judged by how fast the mover went, anywhere in it,
+one turning in place woke all around it.
+Waking splits matter no deeper than it is asked to:
+to its finest, where the walker chops and pushes,
+or a tree as its first parts, a trunk and a crown, which then fall as two particles.
 The engine knows no bodies; what moves together is what holds together.
 Two pieces near each other hold if either one's says so,
 their boxes touching or near, and are then bonded;
@@ -126,17 +173,19 @@ waking a square of trees would wake them all.
 Being near is not being bound (sand):
 nearness only says which to ask, the generator whether,
 and their materials how much.
-A bond is a rod as long as the two are apart,
+A bond is a rod as long as the two are apart, square,
 as wide as the narrower box across it, half of each material,
 as strong as the weaker (`bond` in `src/lib.rs`):
 so matter is as stiff and as strong coarse as fine,
 and a generator says nothing of stiffness.
-Physics is on the particles as points, bonded:
-boxes do not turn, so they only meet, and show.
+It holds a point midway between the two, in each one's frame, together,
+and each turned as the other is:
+it gives pulled and bent as the rod would,
+and breaks stretched or bent as far as the rod's side would bear.
+Bonds kept only distances, and two particles bonded hinged:
+a leaf held by two bonds swung on them, and kept its neighbours from sleeping.
 Trees hold together where their sites touch,
-across faces, edges and corners
-(a leaf held by two bonds swings on them as on a hinge,
-and keeps its neighbours from sleeping),
+across faces, edges and corners,
 and their wood holds to the ground it touches.
 Touching was judged by spheres as large as pieces,
 and a coarse piece of a trunk touched none of the fine ones beside it,
@@ -156,10 +205,28 @@ a block of ground halves, a tree is a trunk and a crown,
 a boulder could stay whole.
 Particles are of any size; grids of cells 2^ℓ·0.25 m wide only find them.
 
-Never woken matter is the generator's, and comes back the same;
-what was woken or taken away is the world's,
-and its nodes stay split, pinned.
-The world's memory is what changed.
+**A node's particle is its frame.**
+Matter never moved is the generator's, and comes back the same.
+Moved, a node is split into its parts where the generator says,
+in the frame its particle lies in;
+and a node whose parts are asleep and lie together,
+each within 6 cm of where the others' frames have it
+(`TOGETHER` in `src/lod.rs`),
+is merged into one particle again, in the frame of its first part,
+its parts the generator's again, in its frame.
+One rule for matter moved and not:
+merging undoes splitting to the bit,
+so what never moved comes back the same.
+Where it lay was the mean of where its parts had it,
+and matter never moved a case of its own, to come back the same.
+What the parts were bonded with outside it, it is;
+split again, its parts that touch that are.
+Only where a bond broke, or matter was taken away,
+do nodes stay split, pinned: the one that holds both ends of what broke,
+and those above it.
+The world's memory is what broke, and where what moved lies.
+Woken matter stayed split for good,
+and memory grew with all that was ever touched.
 
 ## Generators
 
@@ -268,6 +335,30 @@ Particles can be held to equalities instead
 4. **What a piece says of itself holds:**
    its matter within its bounds, its parts within it.
    Not checked.
+5. **Moved matter merged and split again lies where it lay:**
+   as heavy to the bit, its centre of mass where it was,
+   its particles within `TOGETHER` of where they lay.
+   Checked on a post, swayed and then fallen.
+   Swayed, far off it is one particle of 192,
+   its centre of mass within 0.3 mm, and back, its particles lie within 0.5 mm.
+   Fallen, it broke in 46 places, and is 46 particles far off;
+   back, they lie within 8 mm.
+   Asleep, it has no momentum to keep.
+6. **What moves coarsely moves as it should, and as its parts do.**
+   Checked on a block, thrown, turning, sliding and toppled,
+   against answers worked out by hand (below):
+   one particle within 3% of them,
+   and many too, but that they slide too far.
+
+Matter in motion is neither split nor merged yet: it waits till it sleeps.
+Its momentum can be kept exactly, split or merged,
+and its angular momentum too, but then not its energy:
+a particle's inertia is its box's, an estimate,
+and its parts' do not add up to it.
+Turning as fast after, parts with more inertia between them have more energy;
+with as much angular momentum, parts with less have more.
+Inertia is to be among what adds up, a parent's the sum of its parts',
+before moving matter is split.
 
 What does not add up is what stops light:
 particles overlap, so their cross sections overstate their shadow,
@@ -301,6 +392,75 @@ Each particle its box, the three faces towards the eye, each shaded flat
 (`src/render.wgsl`).
 
 ## What was found
+
+### A block, against answers worked out by hand
+
+Does a thing moved coarsely move as its parts would? And do they, as they should?
+A block of wood on flat ground, as one particle and split to its finest,
+a hundred or so, set moving four ways, each with an answer by hand
+(`a_block_moves_as_it_should` in `src/tests.rs`).
+
+| | by hand | one particle | to its finest |
+|---|---|---|---|
+| thrown up at 5 m/s, how high it goes | 1.274 m | 1.265 | 1.252 |
+| and when it is down again | 1.019 s | 1.017 | 1.017 |
+| thrown up turning at 2 rad/s, how far it has turned in 0.5 s | 1.000 rad | 0.997 | 0.981 |
+| sliding at 3 m/s, how far it goes | 0.765 m | 0.756 | 2.373 |
+| toppled over an edge at 1 rad/s, when it lies | 1.176 s | 1.183 | 1.150 |
+| and where its middle lies | 1.875 m | 1.912 | 2.217 |
+
+- **One particle moves as it should**, within 2%.
+- **Many particles do, but that they slide three times as far.**
+  Friction holds each particle on the ground by its own weight,
+  not by what stands on it:
+  a slab two particles thick slides as if a third as rough,
+  a pole twelve high less still.
+  Not worked out further; the block is what to mend it against.
+- **Started a hair apart, a ten-thousandth faster or slower,
+  eleven times, each answer stays within a hundredth of itself.**
+- Air holds a particle back by how wide it is for how heavy,
+  and width does not add up:
+  thrown up, the block loses 0.7% of its height as one particle
+  and 1.7% as many.
+
+A tree felled as its finest particles and as a trunk and a crown
+was tried first, and settled nothing:
+the fine tree's foot slid, as the slab does,
+and where it came to rest changed by metres
+with a rounding of a tenth of a micron.
+A tree is too much at once to tell a law by.
+A coarse crown, one box, cannot crumple, and bounces where leaves give.
+
+### Particles that turn
+
+- **They cost fine matter about twice as much a step**:
+  a forest tree felled, 3600 awake, 45 to 85 ms for 22 to 31.
+  Every bond is a point held and a turn held, by both its ends,
+  and every contact up to eight points.
+- **Contacts that push out add speed.**
+  The cure kept is the speed given taken back (the model, above).
+  Four failed.
+  Taken back in full, point after point, contacts were sticky,
+  and a tree struck slid upright instead of tipping.
+  Parted without speed, moved and not pushed,
+  a crown pressed on the ground crawled 4 m aside.
+  Parted no faster than half a metre a second,
+  ground under a falling trunk was pressed through the ground under it.
+  Boxes met a hair inside themselves, to have room to turn:
+  more ground woke, not less.
+- Awake neighbours are found by class, as the asleep are:
+  in cells for fine particles alone,
+  two coarse ones cost 1.4 ms a step to find each other, for 0.07 ms.
+- Bonds that broke sheared let a push shear a post through:
+  they break stretched and bent.
+- Corners of boxes side by side, as wide, lie on each other's sides,
+  give or take rounding:
+  missed, unturned ground was held by one point or none, and fell.
+
+### Particles that did not
+
+Found while bonds kept only distances and boxes did not turn.
+Not tried again since: some may no longer hold.
 
 - **Stiffness is the price**, as foreseen, paid now by groups (above):
   Jacobi's iterations carry a correction one bond each,
@@ -342,8 +502,7 @@ Each particle its box, the three faces towards the eye, each shaded flat
   though a clump at a crown's edge held by a corner hangs from it.
   Real leaves hang from branches.
 - A house is some ten thousand particles, all woken when struck.
-- A felled tree wakes the trees its crown strikes,
-  and the woken stay split for good.
+- A felled tree wakes the trees its crown strikes.
   Waking all that holds either way woke the ground at its roots,
   and from the ground the next tree's: a forest at a time.
   A deep block of ground woken whole, tens of metres,
@@ -351,13 +510,25 @@ Each particle its box, the three faces towards the eye, each shaded flat
 
 ## To do
 
-- **Long bonds stand in for groups still.**
-  Without them a house and the bridge fall apart:
-  a lattice turned in the world holds across its diagonals
-  only where boxes along the world's axes touch, and many do not.
-  Once turned lattices hold together without them,
-  long bonds can go,
-  and with them the chop's breaking of bonds through what it takes.
+- **Many particles slide three times as far as they should**
+  (what was found, the block).
+  A tree's foot slips for it, and it comes down short.
+- **Inertia is to add up**, a parent's the sum of its parts'.
+  Then matter in motion can be split and merged
+  and keep its momentum, its angular momentum and its energy (the contract);
+  now it waits till it sleeps.
+- **Nothing in play wakes coarse yet**:
+  the walker's chops and pushes, and what moving matter strikes,
+  wake to the finest.
+  What is struck far off could wake no finer than the eye has it.
+- **Boxes born overlapping**, coarse and turned: the rule is of them unturned.
+- **Bonds give back all they take**, so a coarse tree bounces
+  where a fine one's leaves give.
+- **Long bonds may no longer be needed.**
+  They kept a trunk straight and a slab from sagging
+  while bonds kept only distances; bonds hold a pose now.
+  Not tried without them.
+  Gone, the chop's breaking of bonds through what it takes goes too.
 - **Groups are made anew each step** (`src/sim/coarse.rs`),
   though while matter settles they hardly change;
   kept while no bond breaks and nothing moves far, a step would cost less.

@@ -1,7 +1,8 @@
-//! The physics: what is awake moves, by one solver (XPBD), in substeps
-//! of one iteration each. Bonds keep their length, as stiff as their
-//! compliance lets them, and break stretched past their strain; contacts
-//! keep particles apart, with friction. What is asleep is fixed: it bears
+//! The physics: what is awake moves and turns, by one solver (XPBD), in
+//! substeps of one iteration each. Bonds hold particles as they were to
+//! each other, as stiff as their compliance lets them, and break stretched
+//! or bent too far; contacts keep particles' boxes apart where they meet
+//! (sim/meet.rs), with friction. What is asleep is fixed: it bears
 //! what is awake on it. A particle still long enough, among neighbours as still, sleeps again.
 //! Groups of particles are moved together first, each substep, coarse to
 //! fine, so what is far moves as soon as what is near (sim/coarse.rs).
@@ -10,8 +11,13 @@
 //! and each particle's displacement in the substep, small floats.
 
 mod coarse;
+mod meet;
 
-use crate::{FINEST, Material, NONE, Pos, ROOT, World, delta, moved, outside, size};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use crate::turn::{Mat, Quat, V3, about, add, angle, apply, back, cross, dot, inverse, length, matrix, mul, sub, turned};
+use crate::{Bond, Cell, FINEST, Material, NONE, Pos, ROOT, World, delta, moved, outside, size};
+use meet::{Point, Solid, meet};
 
 const GRAVITY: f32 = 9.81;
 /** How much the air holds a particle back, kg/(m² s): by how wide it is, for how heavy. */
@@ -24,40 +30,95 @@ const STILL: f32 = 0.03;
 const DROWSE: f32 = 1.0;
 /** How far contacts look past a particle for what it may meet within a step, at most, m. */
 const MARGIN: f32 = 0.1;
-/** How fast moving matter wakes what it strikes, m/s. */
+/** How fast moving matter comes at what it wakes, striking it, m/s. */
 const STRIKES: f32 = 1.0;
 /** How far the walker reaches, m. */
 pub const REACH: f32 = 6.0;
 /** How near where a chop strikes the boxes it takes away come, m. */
 const CHOP: f32 = 0.1;
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn add(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
-    [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
-}
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
 /** How much of the mean of its corrections a particle takes: over 1, as Jacobi's converge slowly (Macklin et al. 2014). */
 const RELAX: f32 = 1.5;
 
 /**
- * A bond or a contact, as one of its ends sees it. A contact has no bond,
- * and its rest is how much of their boxes the two keep apart: all, or as
- * little as kept them apart as they were generated.
+ * A bond or a contact, as one of its ends sees it: whether as its first.
+ * A contact has no bond, and is of a pair.
  */
 #[derive(Clone)]
 struct Edge {
     other: u32,
-    rest: f32,
-    compliance: f32,
-    strain: f32,
     bond: u32,
+    first: bool,
+    pair: u32,
+}
+
+/** Where the particles a step touches are, and how turned; and from those, each one's frame, and how easily it turns about the world's axes. */
+struct Poses {
+    x: Vec<V3>,
+    q: Vec<Quat>,
+    turn: Vec<Mat>,
+    easy: Vec<Mat>,
+}
+
+impl Poses {
+    /** `easy`: how easily each turns about its own axes. */
+    fn new(x: Vec<V3>, q: Vec<Quat>, easy: &[V3]) -> Poses {
+        let mut poses = Poses { x, q, turn: Vec::new(), easy: Vec::new() };
+        poses.frames(easy);
+        poses
+    }
+
+    fn frames(&mut self, easy: &[V3]) {
+        self.turn = self.q.iter().map(|&q| matrix(q)).collect();
+        self.easy = self.turn.iter().zip(easy).map(|(m, &e)| about(m, e)).collect();
+    }
+
+    /**
+     * How the bond of `a` and `b`, its first and its second, is strained:
+     * from each one's centre to where it holds, how far `a`'s point is from
+     * `b`'s, and how `b` would turn to be turned as `a` holds it. What
+     * particles and groups alike settle.
+     */
+    fn strain(&self, bond: &Bond, a: usize, b: usize) -> (V3, V3, V3, V3) {
+        let (ra, rb) = (apply(&self.turn[a], bond.at[0]), apply(&self.turn[b], bond.at[1]));
+        let apart = sub(add(self.x[a], ra, 1.0), add(self.x[b], rb, 1.0));
+        (ra, rb, apart, angle(mul(mul(self.q[a], bond.turn), inverse(self.q[b]))))
+    }
+
+    /**
+     * A point where `i` meets `j`, as `i` sees it (`first`, if as the
+     * pair's first): the way out for it, from each one's centre to its
+     * point, and how far in they are now.
+     */
+    fn touch(&self, i: usize, j: usize, point: &Point, first: bool) -> (V3, V3, V3, f32) {
+        let Point { at, normal: n, .. } = if first { *point } else { point.turned_about() };
+        let (ri, rj) = (apply(&self.turn[i], at[0]), apply(&self.turn[j], at[1]));
+        (n, ri, rj, -dot(n, sub(add(self.x[i], ri, 1.0), add(self.x[j], rj, 1.0))))
+    }
+
+    /**
+     * How easily a point `ri` from `i`'s centre and one `rj` from `j`'s
+     * part along `n`, each as heavy as `w` says: along, and turning. And
+     * how pushing `i` there along `n` turns it.
+     */
+    fn give(&self, w: &[f32], (i, ri): (usize, V3), (j, rj): (usize, V3), n: V3) -> (V3, f32) {
+        let (ci, cj) = (cross(ri, n), cross(rj, n));
+        (ci, w[i] + dot(ci, apply(&self.easy[i], ci)) + w[j] + dot(cj, apply(&self.easy[j], cj)))
+    }
+}
+
+/** `each` of 0 to `n`, in order: on threads, by chunks of `least` at least; on this one, if they are one chunk. */
+fn spread<T: Send>(threads: usize, n: usize, least: usize, each: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let chunk = n.div_ceil(threads).max(least);
+    if n <= chunk {
+        return (0..n).map(each).collect();
+    }
+    std::thread::scope(|s| {
+        let each = &each;
+        let threads: Vec<_> =
+            (0..n).step_by(chunk).map(|from| s.spawn(move || (from..(from + chunk).min(n)).map(each).collect::<Vec<_>>())).collect();
+        threads.into_iter().flat_map(|t| t.join().expect("spread")).collect()
+    })
 }
 
 /** What one step did, for a report. */
@@ -69,99 +130,58 @@ pub struct Stepped {
 }
 
 impl World {
-    /** Asleep particles whose boxes may come within `r` of `p` along each axis, of any class: a class's reach half its cells wide. */
-    pub(crate) fn near(&self, p: Pos, r: f32, mut each: impl FnMut(u32)) {
-        for level in 0..=ROOT {
-            if self.still_count[level as usize] == 0 {
-                continue;
-            }
-            let reach = r + size(level) as f32 / 2.0;
-            let lo = World::cell(moved(p, [-reach; 3]), level);
-            let hi = World::cell(moved(p, [reach; 3]), level);
-            for x in lo[0]..=hi[0] {
-                for y in lo[1]..=hi[1] {
-                    for z in lo[2]..=hi[2] {
-                        if let Some(list) = self.still.get(&(level, [x, y, z])) {
-                            list.iter().for_each(|&q| each(q));
-                        }
-                    }
-                }
-            }
-        }
+    /** Asleep particles whose boxes may come within `r` of `p` along each axis, of any class. */
+    pub(crate) fn near(&self, p: Pos, r: f32, each: impl FnMut(u32)) {
+        found(&self.still, &self.still_count, p, r, each);
     }
 
     /**
      * The pairs that may touch within a step of `dt`: each awake particle
-     * with those near it, found on threads.
+     * with those near it, asleep and awake, found on threads.
      */
-    fn contacts(&mut self, dt: f32) -> Vec<(u32, u32)> {
+    fn contacts(&self, dt: f32) -> Vec<(u32, u32)> {
         let player = self.player;
         let movers: Vec<u32> = self.awake.iter().copied().filter(|&a| !(a == player && self.flying)).collect();
         // How far one may go in a step, as far as contacts look: no farther than a fine particle's size, a step.
-        let margin = |p: &crate::Particle| (dot(p.vel, p.vel).sqrt() * dt * 1.5).min(MARGIN) + 0.01;
-        // Awake ones, in cells twice as wide as the finest.
-        let mut grid: crate::Map<[i64; 3], Vec<u32>> = crate::Map::default();
+        let margin = |p: &crate::Particle| (p.speed() * dt * 1.5).min(MARGIN) + 0.01;
+        // Awake ones, by class as the asleep are, in cells twice as wide as the finest at least.
+        let mut moving: crate::Map<Cell, Vec<u32>> = crate::Map::default();
+        let mut count = [0; ROOT as usize + 1];
         for &a in &movers {
             if a != player {
-                grid.entry(World::cell(self.particle(a).pos, 1)).or_default().push(a);
+                let level = crate::class(self.particle(a).reach()).max(1);
+                moving.entry((level, World::cell(self.particle(a).pos, level))).or_default().push(a);
+                count[level as usize] += 1;
             }
         }
-        let biggest = movers.iter().filter(|&&a| a != player).map(|&a| self.particle(a).reach()).fold(0.0, f32::max);
-        let partner = biggest + MARGIN + 0.01;
-        let world = &*self;
-        let find = |chunk: &[u32]| {
-            let mut pairs = Vec::new();
-            let mut struck = Vec::new();
-            for &a in chunk {
-                let pa = world.particle(a);
-                let speed = dot(pa.vel, pa.vel).sqrt();
-                let ma = margin(pa);
-                let mut consider = |b: u32| {
-                    let pb = world.particle(b);
-                    let d = delta(pa.pos, pb.pos);
-                    let apart = (0..3).any(|i| d[i].abs() >= pa.half[i] + pb.half[i] + pa.round + pb.round + ma + margin(pb));
-                    if apart || pa.bonds.iter().any(|&id| world.bonds[id as usize].as_ref().is_some_and(|k| k.a == b || k.b == b)) {
-                        return;
-                    }
-                    pairs.push((a, b));
-                    if a != player && !pb.awake && speed > STRIKES {
-                        struck.push(b);
-                    }
-                };
-                world.near(pa.pos, pa.reach() + ma + MARGIN + 0.01, &mut consider);
-                // Awake ones: each pair once, the walker with all.
-                let reach = pa.reach() + ma + partner;
-                let lo = World::cell(moved(pa.pos, [-reach; 3]), 1);
-                let hi = World::cell(moved(pa.pos, [reach; 3]), 1);
-                for x in lo[0]..=hi[0] {
-                    for y in lo[1]..=hi[1] {
-                        for z in lo[2]..=hi[2] {
-                            for &b in grid.get(&[x, y, z]).into_iter().flatten() {
-                                if b > a || a == player {
-                                    consider(b);
-                                }
-                            }
-                        }
-                    }
+        let world = self;
+        let (moving, count) = (&moving, &count);
+        let find = |k: usize| {
+            let (a, mut pairs) = (movers[k], Vec::new());
+            let pa = world.particle(a);
+            let wide = pa.extent();
+            let ma = margin(pa);
+            let mut consider = |b: u32| {
+                let pb = world.particle(b);
+                let d = delta(pa.pos, pb.pos);
+                let reach = pb.extent();
+                let apart = (0..3).any(|i| d[i].abs() >= wide[i] + reach[i] + ma + margin(pb));
+                if apart || pa.bonds.iter().any(|&id| world.bonds[id as usize].as_ref().is_some_and(|k| k.a == b || k.b == b)) {
+                    return;
                 }
-            }
-            (pairs, struck)
+                pairs.push((a, b));
+            };
+            let r = pa.reach() + ma + MARGIN + 0.01;
+            world.near(pa.pos, r, &mut consider);
+            // Awake ones: each pair once, the walker with all.
+            found(moving, count, pa.pos, r, |b| {
+                if b > a || a == player {
+                    consider(b);
+                }
+            });
+            pairs
         };
-        let threads = self.threads;
-        let chunk = movers.len().div_ceil(threads).max(64);
-        let mut pairs = Vec::new();
-        let mut struck = Vec::new();
-        std::thread::scope(|s| {
-            let threads: Vec<_> = movers.chunks(chunk).map(|c| s.spawn(move || find(c))).collect();
-            for (p, s) in threads.into_iter().map(|t| t.join().expect("found")) {
-                pairs.extend(p);
-                struck.extend(s);
-            }
-        });
-        self.struck.extend(struck);
-        self.struck.sort_unstable();
-        self.struck.dedup();
-        pairs
+        spread(self.threads, movers.len(), 64, find).into_iter().flatten().collect()
     }
 
     /**
@@ -171,12 +191,13 @@ impl World {
      * moved by as much in fixed point.
      *
      * Each iteration is Jacobi's, gathered: each awake particle reads its
-     * neighbours' places as they were, and works out its own correction
-     * from each of its bonds and contacts, in an order of its own (by
-     * neighbour), then takes their mean. What moves it is its neighbours
-     * alone; particles are moved on threads, each by one, and the same bit
-     * for bit on any number of them. A bond is worked out by both its ends,
-     * each to the same bits, so both find it broken together.
+     * neighbours' places and turns as they were, and works out its own
+     * correction, along and turning, from each of its bonds and contacts,
+     * in an order of its own (by neighbour), then takes their mean. What
+     * moves it is its neighbours alone; particles are moved on threads,
+     * each by one, and the same bit for bit on any number of them. A bond
+     * is worked out by both its ends, each to the same bits (as its first
+     * end sees it), so both find it broken together.
      */
     pub fn step(&mut self, dt: f32, substeps: usize) -> Stepped {
         let pairs = self.contacts(dt);
@@ -198,182 +219,244 @@ impl World {
         for i in 0..awake {
             for &id in &self.particle(ids[i]).bonds {
                 let bond = self.bonds[id as usize].as_ref().expect("a bond");
-                let other = if bond.a == ids[i] { bond.b } else { bond.a };
-                let other = index(other, &mut ids);
-                edges[i].push(Edge { other, rest: bond.rest, compliance: bond.compliance, strain: bond.strain, bond: id });
+                let first = bond.a == ids[i];
+                let other = index(if first { bond.b } else { bond.a }, &mut ids);
+                edges[i].push(Edge { other, bond: id, first, pair: NONE });
             }
         }
-        let origin = self.particle(self.player).pos;
-        let place = |p: u32| delta(self.particle(p).pos, origin);
+        // The pairs that may meet, and how much of their boxes each pair
+        // keeps apart: all, or as little as kept them apart as they were
+        // generated: what was born overlapping stays so, at rest, and
+        // nothing presses in a little more each step.
+        let mut meeting: Vec<(u32, u32, f32)> = Vec::with_capacity(pairs.len());
         for &(a, b) in &pairs {
             let (a, b) = (index(a, &mut ids), index(b, &mut ids));
-            // Contacts keep particles' boxes apart, or as little of them as
-            // kept them apart as they were generated: what was born
-            // overlapping stays so, at rest, and nothing presses in a little
-            // more each step.
             let (pa, pb) = (self.particle(ids[a as usize]), self.particle(ids[b as usize]));
             let born = |p: &crate::Particle| self.nodes.get(p.node as usize).map(|n| n.matter.centre);
             let rest = match (born(pa), born(pb)) {
-                (Some(ca), Some(cb)) => {
+                (Some(ca), Some(cb)) if self.together(ids[a as usize], ids[b as usize]) => {
                     (0..3).map(|i| ((ca[i] - cb[i]).abs() / f64::from(pa.half[i] + pb.half[i])) as f32).fold(0.0, f32::max).min(1.0)
                 }
                 _ => 1.0,
             };
-            for (i, other) in [(a, b), (b, a)] {
+            for (i, other, first) in [(a, b, true), (b, a, false)] {
                 if (i as usize) < awake {
-                    edges[i as usize].push(Edge { other, rest, compliance: 0.0, strain: f32::INFINITY, bond: NONE });
+                    edges[i as usize].push(Edge { other, bond: NONE, first, pair: meeting.len() as u32 });
                 }
             }
+            meeting.push((a, b, rest));
         }
         for e in &mut edges {
             e.sort_by_key(|e| (e.bond == NONE, e.other, e.bond));
         }
-        let mut x: Vec<[f32; 3]> = ids.iter().map(|&p| place(p)).collect();
-        let mut v: Vec<[f32; 3]> = ids.iter().map(|&p| self.particle(p).vel).collect();
-        let w: Vec<f32> = ids.iter().map(|&p| self.particle(p)).map(|p| if p.awake { 1.0 / p.mass } else { 0.0 }).collect();
-        let mu: Vec<f32> = ids.iter().map(|&p| self.particle(p).material.props().friction).collect();
-        let start = x.clone();
+        let origin = self.particle(self.player).pos;
+        let all = || ids.iter().map(|&p| self.particle(p));
+        let w: Vec<f32> = all().map(|p| if p.awake { 1.0 / p.mass } else { 0.0 }).collect();
+        // Each one's inertia about its own axes, and how easily it turns about each: asleep, not at all.
+        let inertia: Vec<V3> = all().map(|p| p.inertia()).collect();
+        let easy: Vec<V3> = all().map(|p| if p.awake { p.inertia().map(|i| 1.0 / i) } else { [0.0; 3] }).collect();
+        let mut at = Poses::new(all().map(|p| delta(p.pos, origin)).collect(), all().map(|p| p.turn).collect(), &easy);
+        let mut v: Vec<V3> = all().map(|p| p.vel).collect();
+        let mut spin: Vec<V3> = all().map(|p| p.spin).collect();
+        let mu: Vec<f32> = all().map(|p| p.material.props().friction).collect();
+        let start = at.x.clone();
         let h = dt / substeps as f32;
         // How wide each is, on average over directions: a quarter of its surface, about.
         let wide = |p: &crate::Particle| {
             let [x, y, z] = p.half;
             2.0 * (x * y + y * z + z * x) + std::f32::consts::PI * p.round * p.round
         };
-        let drag: Vec<f32> = ids.iter().map(|&p| self.particle(p)).map(|p| (-AIR * wide(p) / p.mass * h).exp()).collect();
-        let half: Vec<[f32; 3]> = ids.iter().map(|&p| self.particle(p).half).collect();
-        let round: Vec<f32> = ids.iter().map(|&p| self.particle(p).round).collect();
+        let drag: Vec<f32> = all().map(|p| (-AIR * wide(p) / p.mass * h).exp()).collect();
+        let half: Vec<V3> = all().map(|p| p.half).collect();
+        let round: Vec<f32> = all().map(|p| p.round).collect();
         let player = local[&self.player] as usize;
         let walker_falls = !self.flying;
-        let mut broken: Vec<Vec<bool>> = edges.iter().map(|e| vec![false; e.len()]).collect();
+        // Which of each one's bonds broke: found by each of its ends, for itself.
+        let broken: Vec<Vec<AtomicBool>> = edges.iter().map(|e| e.iter().map(|_| AtomicBool::new(false)).collect()).collect();
+        // The asleep that moving matter struck: to wake.
+        let struck: Vec<AtomicBool> = ids.iter().map(|_| AtomicBool::new(false)).collect();
         let mut grounded = false;
-        let mut prev = x.clone();
-        // How far particles `i` and `j`, `d` apart, overlap, kept `rest` of their boxes apart, and the way out.
-        let press = |i: usize, j: usize, d: [f32; 3], rest: f32| -> Option<([f32; 3], f32)> {
-            // How far apart their boxes are along each axis, less than 0 overlapping.
-            let gap: [f32; 3] = [0, 1, 2].map(|a| d[a].abs() - rest * (half[i][a] + half[j][a]));
-            let r = round[i] + round[j];
-            if gap.iter().all(|&g| g < 0.0) {
-                // Overlapping: out the shortest way.
-                let a = (0..3).max_by(|&a, &b| gap[a].total_cmp(&gap[b])).expect("an axis");
-                let mut n = [0.0; 3];
-                n[a] = d[a].signum();
-                return Some((n, r - gap[a]));
-            }
-            let out = gap.map(|g| g.max(0.0));
-            let len = dot(out, out).sqrt();
-            (len < r).then(|| ([0, 1, 2].map(|a| d[a].signum() * out[a] / len), r - len))
-        };
-        let matter = coarse::Matter { awake, w: &w, half: &half, edges: &edges, h, substeps, threads: self.threads };
-        let at: Vec<Pos> = ids[..awake].iter().map(|&p| self.particle(p).pos).collect();
-        let groups = coarse::Groups::new(&matter, &x, &at);
-        let threads = self.threads;
-        let chunk = awake.div_ceil(threads).max(256);
+        let turning: Vec<Mat> = (0..awake).map(|i| about(&at.turn[i], inertia[i])).collect();
+        // How easily each turns, the way it turns most easily.
+        let nimble: Vec<f32> = easy.iter().map(|e| e.iter().copied().fold(0.0, f32::max)).collect();
+        let (threads, bonds) = (self.threads, &self.bonds);
+        let matter = coarse::Matter { awake, w: &w, nimble: &nimble, inertia: &turning, edges: &edges, bonds, h, substeps, threads };
+        let fixed: Vec<Pos> = ids[..awake].iter().map(|&p| self.particle(p).pos).collect();
+        let groups = coarse::Groups::new(&matter, &at, &fixed);
         for _ in 0..substeps {
-            prev.copy_from_slice(&x);
+            let (prev, prev_q, prev_turn) = (at.x.clone(), at.q.clone(), at.turn.clone());
             for i in 0..awake {
                 if i != player || walker_falls {
                     v[i][1] -= GRAVITY * h;
                 }
-                x[i] = add(x[i], v[i], h);
+                at.x[i] = add(at.x[i], v[i], h);
+                // Turning on, its angular momentum kept: about its own axes, where its inertia is as it is.
+                let s = back(&at.turn[i], spin[i]);
+                let pull = cross(s, [0, 1, 2].map(|k| inertia[i][k] * s[k]));
+                spin[i] = add(spin[i], apply(&at.turn[i], [0, 1, 2].map(|k| pull[k] * easy[i][k])), -h);
+                at.q[i] = turned(at.q[i], spin[i].map(|s| s * h));
             }
-            let ahead = x.clone();
-            groups.correct(&matter, &mut x, &ahead, &broken);
-            let (x_was, prev, ahead) = (x.clone(), &prev, &ahead);
-            let gather = |i: usize, broken: &mut [bool], out: &mut [f32; 3]| -> bool {
-                let mut sum = [0.0f32; 3];
-                let mut count = 0.0f32;
-                // Friction apart, its mean over contacts alone: over bonds too, it would be as weak as they are many.
-                let (mut rub, mut rubs) = ([0.0f32; 3], 0.0f32);
+            at.frames(&easy);
+            // How fast each came, before anything held it.
+            let (came, came_spin) = (v.clone(), spin.clone());
+            // Where each pair meets, as they would go.
+            let solid = |i: u32, rest: f32| {
+                let i = i as usize;
+                Solid { x: at.x[i], turn: &at.turn[i], half: half[i].map(|h| h * rest), round: round[i] }
+            };
+            let touches: Vec<Vec<Point>> = spread(threads, meeting.len(), 64, |k| {
+                let ((a, b, rest), mut points) = (meeting[k], Vec::new());
+                meet(solid(a, rest), solid(b, rest), &mut points);
+                points
+            });
+            groups.correct(&matter, &mut at, &touches, &broken);
+            at.frames(&easy);
+            let (at_was, prev, prev_turn, came, came_spin) = (&at, &prev, &prev_turn, &came, &came_spin);
+            let gather = |i: usize| -> (V3, Quat, bool) {
+                let at = at_was;
+                // What its bonds would move it by, along and turning, summed; and how many.
+                let (mut sum, mut turn, mut count) = ([0.0f32; 3], [0.0f32; 3], 0.0f32);
+                // And what the points it meets others at ask of it, summed over those that ask:
+                // to be pushed out, and to be held from sliding.
+                let (mut push, mut push_turn, mut pushes) = ([0.0f32; 3], [0.0f32; 3], 0.0f32);
+                let (mut rub, mut rub_turn, mut rubs) = ([0.0f32; 3], [0.0f32; 3], 0.0f32);
                 let mut grounded = false;
-                for (e, broken) in edges[i].iter().zip(broken.iter_mut()) {
-                    if *broken {
+                for (e, broken) in edges[i].iter().zip(&broken[i]) {
+                    if broken.load(Relaxed) {
                         continue;
                     }
                     let j = e.other as usize;
-                    let d = sub(x_was[i], x_was[j]);
-                    let (wi, wj) = (w[i], w[j]);
                     if e.bond != NONE {
-                        let len = dot(d, d).sqrt();
-                        let c = len - e.rest;
-                        if c > e.strain * e.rest {
-                            *broken = true;
+                        // As its first end sees it, by both.
+                        let bond = bonds[e.bond as usize].as_ref().expect("a bond");
+                        let (a, b, side) = if e.first { (i, j, 1.0) } else { (j, i, -1.0) };
+                        let (ra, rb, apart, off) = at.strain(bond, a, b);
+                        let (far, bent) = (length(apart), length(off));
+                        // Broken stretched, the two farther apart than they were, or bent.
+                        if length(sub(at.x[a], at.x[b])) - bond.rest > bond.strain * bond.rest || bent > bond.bend {
+                            broken.store(true, Relaxed);
                             continue;
                         }
-                        if len < 1e-9 {
-                            continue;
+                        count += 2.0;
+                        if far > 1e-9 {
+                            let n = apart.map(|c| c / far);
+                            let (ca, cb) = (cross(ra, n), cross(rb, n));
+                            let give = w[a] + dot(ca, apply(&at.easy[a], ca)) + w[b] + dot(cb, apply(&at.easy[b], cb));
+                            let lambda = -side * far / (give + bond.compliance / (h * h));
+                            sum = add(sum, n, lambda * w[i]);
+                            turn = add(turn, apply(&at.easy[i], if e.first { ca } else { cb }), lambda);
                         }
-                        let lambda = -c / (wi + wj + e.compliance / (h * h));
-                        sum = add(sum, d, lambda * wi / len);
-                        count += 1.0;
+                        if bent > 1e-9 {
+                            let n = off.map(|c| c / bent);
+                            let (ta, tb) = (apply(&at.easy[a], n), apply(&at.easy[b], n));
+                            let lambda = -side * bent / (dot(n, ta) + dot(n, tb) + bond.twist / (h * h));
+                            turn = add(turn, if e.first { ta } else { tb }, lambda);
+                        }
                         continue;
                     }
-                    let Some((n, depth)) = press(i, j, d, e.rest) else { continue };
-                    sum = add(sum, n, depth * wi / (wi + wj));
-                    count += 1.0;
-                    if i == player || j == player {
-                        grounded |= i == player && n[1] > 0.6;
-                        continue;
-                    }
-                    // Friction: of how they slid past each other this substep, as much as
-                    // they were pressed together, by groups too (coarse.rs) or by these alone.
-                    let depth = press(i, j, sub(ahead[i], ahead[j]), e.rest).map_or(depth, |(_, d)| d.max(depth));
-                    let slid = sub(sub(x_was[i], prev[i]), sub(x_was[j], prev[j]));
-                    let tangent = add(slid, n, -dot(slid, n));
-                    let t = dot(tangent, tangent).sqrt();
-                    if t > 1e-9 {
-                        let k = (mu[i].min(mu[j]) * depth / t).min(1.0);
-                        rub = add(rub, tangent, -k * wi / (wi + wj));
-                        rubs += 1.0;
-                    }
-                }
-                *out = if count > 0.0 { add(x_was[i], sum, RELAX / count) } else { x_was[i] };
-                if rubs > 0.0 {
-                    *out = add(*out, rub, 1.0 / rubs);
-                }
-                grounded
-            };
-            let found = std::thread::scope(|s| {
-                let work = x[..awake].chunks_mut(chunk).zip(broken.chunks_mut(chunk)).enumerate();
-                let threads: Vec<_> = work
-                    .map(|(k, (out, broken))| {
-                        let gather = &gather;
-                        s.spawn(move || {
-                            let mut grounded = false;
-                            for (n, (out, broken)) in out.iter_mut().zip(broken.iter_mut()).enumerate() {
-                                grounded |= gather(k * chunk + n, broken, out);
+                    for point in &touches[e.pair as usize] {
+                        // Pressed in as they would have gone; still, unless groups have pushed them apart since (coarse.rs).
+                        let (n, ri, rj, depth) = at.touch(i, j, point, e.first);
+                        let (ci, give) = at.give(&w, (i, ri), (j, rj), n);
+                        if depth > 0.0 {
+                            let came = -dot(n, sub(add(came[i], cross(came_spin[i], ri), 1.0), add(came[j], cross(came_spin[j], rj), 1.0)));
+                            if came > STRIKES && j >= awake && i != player {
+                                struck[j].store(true, Relaxed);
                             }
-                            grounded
-                        })
-                    })
-                    .collect();
-                threads.into_iter().map(|t| t.join().expect("gathered")).fold(false, |a, b| a | b)
-            });
-            grounded = found;
-            for i in 0..awake {
-                v[i] = sub(x[i], prev[i]).map(|d| d / h * drag[i]);
+                            push = add(push, n, depth / give * w[i]);
+                            push_turn = add(push_turn, apply(&at.easy[i], ci), depth / give);
+                            pushes += 1.0;
+                        }
+                        if i == player || j == player {
+                            grounded |= i == player && n[1] > 0.6;
+                            continue;
+                        }
+                        // Friction: of how the points slid past each other this substep, as hard as
+                        // they were pressed together, by groups or by these alone.
+                        let pressed = depth.max(point.depth) / give;
+                        let (mine, theirs) = if e.first { (0, 1) } else { (1, 0) };
+                        let gone = |k: usize, r: V3, at_k: V3| sub(add(at.x[k], r, 1.0), add(prev[k], apply(&prev_turn[k], at_k), 1.0));
+                        let slid = sub(gone(i, ri, point.at[mine]), gone(j, rj, point.at[theirs]));
+                        let tangent = add(slid, n, -dot(slid, n));
+                        let t = length(tangent);
+                        if t > 1e-9 {
+                            let (ci, give) = at.give(&w, (i, ri), (j, rj), tangent.map(|c| c / t));
+                            let k = (mu[i].min(mu[j]) * pressed * give / t).min(1.0);
+                            rub = add(rub, tangent, -k / give * w[i]);
+                            rub_turn = add(rub_turn, apply(&at.easy[i], ci), -k * t / give);
+                            rubs += 1.0;
+                        }
+                    }
+                }
+                let (mut x, mut by) = (at.x[i], [0.0; 3]);
+                for (along, turning, share) in [(sum, turn, RELAX / count), (push, push_turn, 1.0 / pushes), (rub, rub_turn, 1.0 / rubs)] {
+                    if share.is_finite() {
+                        (x, by) = (add(x, along, share), add(by, turning, share));
+                    }
+                }
+                (x, turned(at.q[i], by), grounded)
+            };
+            let gathered = spread(threads, awake, 256, gather);
+            grounded = gathered.iter().any(|g| g.2);
+            for (i, (x, q, _)) in gathered.iter().enumerate() {
+                v[i] = sub(*x, prev[i]).map(|d| d / h * drag[i]);
+                spin[i] = angle(mul(*q, inverse(prev_q[i]))).map(|a| a / h * drag[i]);
             }
+            // What a contact pushed apart goes on as fast as it was pushed:
+            // each contact takes back the speed it gave the two apart, past
+            // what they came with (README.md, "A contact stops").
+            let (now, now_spin) = (&v, &spin);
+            let slowing = |i: usize| -> (V3, V3) {
+                let (mut slow, mut slow_turn, mut count) = ([0.0f32; 3], [0.0f32; 3], 0.0f32);
+                for e in edges[i].iter().filter(|e| e.bond == NONE) {
+                    let j = e.other as usize;
+                    for point in &touches[e.pair as usize] {
+                        // Pressed in as they would have gone: by groups pushed apart since, maybe.
+                        let (n, ri, rj, _) = at.touch(i, j, point, e.first);
+                        let parting =
+                            |v: &[V3], spin: &[V3]| dot(n, sub(add(v[i], cross(spin[i], ri), 1.0), add(v[j], cross(spin[j], rj), 1.0)));
+                        let given = parting(now, now_spin) - parting(came, came_spin).max(0.0);
+                        if given > 0.0 {
+                            let (ci, give) = at.give(&w, (i, ri), (j, rj), n);
+                            slow = add(slow, n, -given / give * w[i]);
+                            slow_turn = add(slow_turn, apply(&at.easy[i], ci), -given / give);
+                            count += 1.0;
+                        }
+                    }
+                }
+                if count > 0.0 { (add(now[i], slow, 1.0 / count), add(now_spin[i], slow_turn, 1.0 / count)) } else { (now[i], now_spin[i]) }
+            };
+            let slowed = spread(threads, awake, 256, slowing);
+            for (i, ((x, q, _), slow)) in gathered.into_iter().zip(slowed).enumerate() {
+                (v[i], spin[i]) = slow;
+                (at.x[i], at.q[i]) = (x, q);
+            }
+            at.frames(&easy);
         }
         self.grounded = grounded;
+        let struck = ids.iter().zip(&struck).filter(|(_, s)| s.load(Relaxed)).map(|(&p, _)| p);
+        self.struck.extend(struck);
         for i in 0..awake {
-            let d = sub(x[i], start[i]);
+            let d = sub(at.x[i], start[i]);
             let p = self.particle_mut(ids[i]);
             p.pos = moved(p.pos, d);
-            p.vel = v[i];
-            let far = delta(p.pos, p.anchor);
-            if dot(far, far) < STILL * STILL {
+            (p.vel, p.turn, p.spin) = (v[i], at.q[i], spin[i]);
+            // How far its matter went at most: along, and turning.
+            let far = length(delta(p.pos, p.anchor.0)) + length(angle(mul(p.turn, inverse(p.anchor.1)))) * (length(p.half) + p.round);
+            if far < STILL {
                 p.calm += dt;
             } else {
-                (p.anchor, p.calm) = (p.pos, 0.0);
+                (p.anchor, p.calm) = ((p.pos, p.turn), 0.0);
             }
         }
         let mut gone: Vec<u32> =
-            edges.iter().zip(&broken).flat_map(|(e, b)| e.iter().zip(b).filter(|(_, b)| **b).map(|(e, _)| e.bond)).collect();
+            edges.iter().zip(&broken).flat_map(|(e, b)| e.iter().zip(b).filter(|(_, b)| b.load(Relaxed)).map(|(e, _)| e.bond)).collect();
         gone.sort_unstable();
         gone.dedup();
         let bonds = edges.iter().flatten().filter(|e| e.bond != NONE).count();
         let stepped = Stepped { contacts: pairs.len(), bonds, broken: gone.len() };
         for id in gone {
-            self.unbond(id);
+            self.sever(id);
         }
         self.drowse();
         stepped
@@ -421,7 +504,7 @@ impl World {
                 return;
             }
             let p = self.particle(q);
-            let (t, out) = within(delta(eye, p.pos), dir, p.half);
+            let (t, out) = within(p.local(delta(eye, p.pos)), p.local(dir), p.half);
             if t >= 0.0 && t <= out && t <= reach && best.is_none_or(|(_, u)| t < u) {
                 best = Some((q, t));
             }
@@ -452,12 +535,12 @@ impl World {
         if !self.whole(p) {
             return false;
         }
-        self.wake(p);
+        self.wake(p, u32::MAX);
         let at = moved(eye, dir.map(|d| d * t));
         let mut taken = Vec::new();
         let mut take = |q: u32, world: &World| {
             let p = world.particle(q);
-            let d = delta(p.pos, at);
+            let d = p.local(delta(p.pos, at));
             if q != world.player && world.whole(q) && p.material != Material::Rock && outside(d, p.half) < CHOP {
                 taken.push(q);
             }
@@ -475,8 +558,8 @@ impl World {
                 let Some(bond) = &self.bonds[id as usize] else { continue };
                 let (a, b) = (self.particle(bond.a).pos, self.particle(bond.b).pos);
                 let through = |t: &crate::Particle| {
-                    let a = delta(a, t.pos);
-                    let (from, to) = within(a, sub(delta(b, t.pos), a), t.half);
+                    let (a, b) = (t.local(delta(a, t.pos)), t.local(delta(b, t.pos)));
+                    let (from, to) = within(a, sub(b, a), t.half);
                     from.max(0.0) <= to.min(1.0)
                 };
                 if taken.iter().any(|&t| through(self.particle(t))) {
@@ -485,7 +568,7 @@ impl World {
             }
         }
         for id in across {
-            self.unbond(id);
+            self.sever(id);
         }
         for q in taken {
             let node = self.particle(q).node;
@@ -498,25 +581,56 @@ impl World {
         true
     }
 
-    /** A push where the walker looks: what it strikes woken, and what is near where it strikes set moving along `dir`. */
+    /** A push where the walker looks: what it strikes woken, and what is within a metre of where it strikes set moving along `dir`, by a blow. */
     pub fn push(&mut self, eye: Pos, dir: [f32; 3], speed: f32) -> bool {
         let Some((p, t)) = self.ray(eye, dir, REACH) else { return false };
         if !self.whole(p) {
             return false;
         }
-        self.wake(p);
+        self.wake(p, u32::MAX);
         let at = moved(eye, dir.map(|d| d * t));
-        for &q in &self.awake.clone() {
-            if q == self.player {
-                continue;
-            }
-            let particle = self.particle_mut(q);
-            let d = delta(particle.pos, at);
-            if dot(d, d) < 1.0 {
-                particle.vel = add(particle.vel, dir, speed);
-            }
-        }
+        let mass: f32 = self.struck_by(at).iter().map(|&q| self.particle(q).mass).sum();
+        self.blow(at, dir.map(|d| d * speed * mass));
         true
+    }
+
+    /** The awake particles whose boxes are within a metre of `at`. */
+    fn struck_by(&self, at: Pos) -> Vec<u32> {
+        let near = |q: &u32| {
+            let p = self.particle(*q);
+            *q != self.player && outside(p.local(delta(at, p.pos)), p.half) < 1.0
+        };
+        self.awake.iter().copied().filter(near).collect()
+    }
+
+    /**
+     * A blow at `at`: `impulse`, kg m/s, shared by mass among the awake
+     * particles within a metre of it. Each is struck as near `at` as it
+     * has a metre of itself around: a small one at its centre, a long one
+     * along itself, and so set turning.
+     */
+    pub fn blow(&mut self, at: Pos, impulse: V3) {
+        let struck = self.struck_by(at);
+        let mass: f32 = struck.iter().map(|&q| self.particle(q).mass).sum();
+        for q in struck {
+            let p = self.particle_mut(q);
+            let share = impulse.map(|i| i * p.mass / mass);
+            let (to, inertia) = (p.local(delta(at, p.pos)), p.inertia());
+            let arm = [0, 1, 2].map(|k| to[k].clamp(-(p.half[k] - 1.0).max(0.0), (p.half[k] - 1.0).max(0.0)));
+            let pull = cross(arm, p.local(share));
+            p.vel = add(p.vel, share, 1.0 / p.mass);
+            p.spin = add(p.spin, apply(&matrix(p.turn), [0, 1, 2].map(|k| pull[k] / inertia[k])), 1.0);
+        }
+    }
+
+    /** Whether the boxes of `p` and `q` touch, as they lie: within a centimetre. */
+    pub(crate) fn touching(&self, p: u32, q: u32) -> bool {
+        let (a, b) = (self.particle(p), self.particle(q));
+        let (ta, tb) = (matrix(a.turn), matrix(b.turn));
+        let solid = |p: &crate::Particle, x: V3, turn| Solid { x, turn, half: p.half.map(|h| h + 0.005), round: p.round };
+        let mut points = Vec::new();
+        meet(solid(a, delta(a.pos, b.pos), &ta), solid(b, [0.0; 3], &tb), &mut points);
+        !points.is_empty()
     }
 
     /** Whether `p` is of a piece split no further. */
@@ -532,7 +646,32 @@ impl World {
             }
             match self.nodes.get(self.particle(p).node as usize) {
                 Some(node) if node.piece.divisible() => self.split(self.particle(p).node),
-                _ => self.wake(p),
+                _ => self.wake(p, u32::MAX),
+            }
+        }
+    }
+}
+
+/**
+ * The particles `by` their classes and cells, `count` of each class, whose
+ * boxes may come within `r` of `p` along each axis: a class's reach half
+ * its cells wide.
+ */
+fn found(by: &crate::Map<Cell, Vec<u32>>, count: &[usize], p: Pos, r: f32, mut each: impl FnMut(u32)) {
+    for level in 0..=ROOT {
+        if count[level as usize] == 0 {
+            continue;
+        }
+        let reach = r + size(level) as f32 / 2.0;
+        let lo = World::cell(moved(p, [-reach; 3]), level);
+        let hi = World::cell(moved(p, [reach; 3]), level);
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    if let Some(list) = by.get(&(level, [x, y, z])) {
+                        list.iter().for_each(|&q| each(q));
+                    }
+                }
             }
         }
     }

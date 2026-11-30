@@ -2,12 +2,17 @@
 //! generators keep (a node is what its way down makes it, its parts weigh
 //! what it does, as its generator estimated near enough); a post that
 //! stands and falls once cut, a tree woken that stands and wakes whole
-//! again, and falls the same on any number of threads.
+//! again, and falls the same on any number of threads; a tree that falls
+//! as its first parts, a trunk and a crown; a post moved, merged far off
+//! and split again where it lay; and a block that moves as worked out by hand.
 
 use std::sync::Arc;
 
 use crate::forest::{BASE, Rolling, Tree, Trees, whole};
-use crate::{FINEST, Material, World, delta, fixed, metres};
+use crate::generator::{Matter, Piece};
+use crate::thing::{Frame, Many, Region, Scatter, Shape, Thing, touching};
+use crate::turn::{apply, matrix};
+use crate::{FINEST, Material, World, delta, fixed, metres, moved, outside};
 
 #[test]
 fn places_are_as_exact_far_away() {
@@ -77,7 +82,7 @@ fn the_generators_matter_comes_back_the_same() {
 fn a_post_stands_and_once_cut_falls() {
     let mut world = post();
     let q = world.particles.iter().position(|p| p.as_ref().is_some_and(|p| thing(&world, p) == ID)).expect("the post");
-    world.wake(q as u32);
+    world.wake(q as u32, u32::MAX);
     let count = of_post(&world).len();
     assert_eq!(world.awake.len(), 1 + count);
     let before = top(&world);
@@ -174,7 +179,7 @@ fn a_tree_woken_stands_as_it_was_generated() {
     let tree = crate::forest::forest(1).nearest(at[0], at[2]).expect("a tree");
     let mut world = forest_at(&[at, [tree.base[0], tree.base[1] + 2.0, tree.base[2]]]);
     let wood = world.particles.iter().position(|p| p.as_ref().is_some_and(|p| thing(&world, p) == tree.id)).expect("its wood");
-    world.wake(wood as u32);
+    world.wake(wood as u32, u32::MAX);
     let of_tree = |world: &World| -> Vec<(Material, [f64; 3])> {
         let of = world.particles.iter().flatten().filter(|p| thing(world, p) == tree.id);
         of.map(|p| (p.material, metres(p.pos))).collect()
@@ -195,7 +200,7 @@ fn a_tree_woken_stands_as_it_was_generated() {
     assert!(moved(Material::Leaves) < 1.0, "its leaves hang: {:.3} m", moved(Material::Leaves));
     assert_eq!(world.awake.len(), 1, "and it sleeps again");
     // Woken again, its hanging leaves too: one asleep would be fixed, holding it up.
-    world.wake(wood as u32);
+    world.wake(wood as u32, u32::MAX);
     assert_eq!(world.awake.len(), 1 + after.len(), "all of it wakes again");
 }
 
@@ -244,7 +249,7 @@ fn the_valleys_parts_weigh_what_it_does() {
 /** Wakes the thing `id` in `world`, all of it, and checks it stands as it was, then sleeps. */
 fn stands(mut world: World, id: u32, most: f64) {
     let p = world.particles.iter().position(|p| p.as_ref().is_some_and(|p| thing(&world, p) == id)).expect("the thing");
-    world.wake(p as u32);
+    world.wake(p as u32, u32::MAX);
     let of = |world: &World| -> Vec<[f64; 3]> {
         world.particles.iter().flatten().filter(|p| thing(world, p) == id).map(|p| metres(p.pos)).collect()
     };
@@ -273,4 +278,297 @@ fn the_bridge_woken_stands_as_it_was_built() {
     let [x, y, z] = valley.bridge.frame.origin;
     // Its middle too, many bonds from its ends: groups carry it (sim/coarse.rs).
     stands(valley_at(&[[x, y + 2.0, z]]), valley.bridge.id, 0.03);
+}
+
+/** Where the thing a test moves stands, on flat ground. */
+const STANDS: [f64; 3] = [BASE + 5.0, BASE, BASE + 5.0];
+const TREE: u32 = 9;
+
+/** The particles of `world` that `of` holds of, by index. */
+fn those(world: &World, of: impl Fn(&crate::Particle) -> bool) -> Vec<u32> {
+    let all = world.particles.iter().enumerate().filter(|(_, p)| p.as_ref().is_some_and(&of));
+    all.map(|(i, _)| i as u32).collect()
+}
+
+/**
+ * A world of `root`, seen from afar, the thing at STANDS in it one
+ * particle, of `material`: woken, split no deeper under it than `parts`.
+ */
+fn seen_from_afar(root: Arc<dyn Piece>, material: Material, parts: u32) -> World {
+    let mut world = World::new(root, [STANDS[0], STANDS[1] + 2.0, STANDS[2] - 10.0]);
+    world.flying = true;
+    while world.refine([BASE + 700.0, BASE + 50.0, BASE], usize::MAX) > 0 {}
+    // The square it stands in is one particle: split, down to the thing.
+    let mut n = world.particles.iter().flatten().find(|p| p.material == material).expect("its square").node;
+    while world.nodes[n as usize].matter.thing != TREE {
+        world.split(n);
+        n = world.nodes[n as usize].children.as_ref().expect("split")[0];
+    }
+    let depth = world.depth(n);
+    world.wake(world.nodes[n as usize].particle.expect("the thing"), depth.saturating_add(parts));
+    world
+}
+
+/** Frees the tree from the ground: the bonds that hold it to what is not of it broken. */
+fn free(world: &mut World) {
+    let held: Vec<u32> = those(world, |p| thing(world, p) == TREE).iter().flat_map(|&p| world.particle(p).bonds.clone()).collect();
+    for id in held {
+        let Some(bond) = &world.bonds[id as usize] else { continue };
+        if thing(world, world.particle(bond.a)) != thing(world, world.particle(bond.b)) {
+            world.unbond(id);
+        }
+    }
+}
+
+/** Woken as a trunk and a crown, two particles, a tree struck falls over the way it was struck, lies on its crown, and sleeps. */
+#[test]
+fn a_tree_falls_as_a_trunk_and_a_crown() {
+    let tree = Tree { roots: 0.0, ..Tree::new(TREE, STANDS, 12.0, 0.4, 2.6, 7) };
+    let mut world = seen_from_afar(whole(Arc::new(Rolling::new(1, 0.0)), Trees::Listed(vec![tree])), Material::Leaves, 1);
+    assert_eq!(world.awake.len(), 1 + 2);
+    free(&mut world);
+    let trunk = those(&world, |p| p.material == Material::Wood)[0];
+    world.blow(fixed([STANDS[0], STANDS[1] + 8.0, STANDS[2]]), [9000.0, 0.0, 0.0]);
+    run(&mut world, 20.0);
+    // Its top: the end of its trunk that was up.
+    let particle = world.particle(trunk);
+    let top = metres(moved(particle.pos, apply(&matrix(particle.turn), [0.0, particle.half[1], 0.0])));
+    let [along, up, across] = [0, 1, 2].map(|k| top[k] - STANDS[k]);
+    assert!(
+        along > 8.0 && up > 1.0 && up < 5.0 && across.abs() < 1.0,
+        "it fell over: its top {along:.2} m along, {up:.2} up, {across:.2} across"
+    );
+    assert_eq!(world.awake.len(), 1, "and sleeps");
+}
+
+/**
+ * A post woken: it sways, and sleeps; then felled, and asleep where it
+ * fell. Each time the eye is taken away till it is merged, and brought
+ * back till it is split again: its particles lie where they lay, and far
+ * off it is fewer particles, as heavy, its centre of mass where it was.
+ * Swayed, it is one particle again; fallen, as few as what broke lets it be.
+ */
+#[test]
+fn moved_matter_merged_and_split_again_lies_where_it_lay() {
+    let post = Tree { roots: 0.0, ..Tree::new(TREE, STANDS, 4.0, 0.45, 0.0, 7) };
+    let (near, far) = ([STANDS[0] + 3.0, STANDS[1] + 1.7, STANDS[2]], [BASE + 700.0, BASE + 50.0, BASE]);
+    let mut world = World::new(whole(Arc::new(Rolling::new(1, 0.0)), Trees::Listed(vec![post])), near);
+    world.flying = true;
+    while world.refine(near, usize::MAX) > 0 {}
+    // Its particles: the wood there is, as far off it is of the square it stands in.
+    let its = |world: &World| those(world, |p| p.material == Material::Wood);
+    let sleeps = |world: &mut World| {
+        for _ in 0..20 * 60 {
+            world.step(1.0 / 60.0, 10);
+            if world.awake.len() == 1 {
+                break;
+            }
+        }
+        assert_eq!(world.awake.len(), 1, "it sleeps");
+    };
+    // Where each lies, by its node's way down; how heavy all are, and where their centre of mass is.
+    let lay = |world: &World| -> (crate::Map<u64, crate::Pos>, f64, [f64; 3]) {
+        let all = its(world).into_iter().map(|p| world.particle(p));
+        let all: Vec<_> = all.map(|p| (world.nodes[p.node as usize].path, p.pos, world.nodes[p.node as usize].matter.mass)).collect();
+        let mass: f64 = all.iter().map(|a| a.2).sum();
+        let centre = [0, 1, 2].map(|k| all.iter().map(|a| metres(a.1)[k] * a.2).sum::<f64>() / mass);
+        (all.iter().map(|a| (a.0, a.1)).collect(), mass, centre)
+    };
+    // The eye away and back: how many particles it was far off, and how far its particles lie from where they lay.
+    let away_and_back = |world: &mut World, what: &str| -> usize {
+        let (before, mass, centre) = lay(world);
+        while world.refine(far, usize::MAX) > 0 {}
+        let (few, far_mass, far_centre) = lay(world);
+        let off = (0..3).map(|k| (far_centre[k] - centre[k]).powi(2)).sum::<f64>().sqrt();
+        // What is left split far off is what broke.
+        let split = world.nodes.iter().filter(|n| n.matter.thing == TREE && n.children.is_some());
+        assert!(split.clone().all(|n| n.pinned), "all of it not broken is merged");
+        let broken = split.count();
+        while world.refine(near, usize::MAX) > 0 {}
+        let (after, ..) = lay(world);
+        assert_eq!(after.len(), before.len(), "it is split again");
+        let moved = before.iter().map(|(path, was)| f64::from(crate::turn::length(delta(after[path], *was)))).fold(0.0, f64::max);
+        eprint!("{what}: {} particles, far off {} ({broken} nodes broken); ", before.len(), few.len());
+        eprintln!(
+            "as heavy within {:.0e}, its centre of mass {off:.4} m off; back, they lie within {moved:.4} m of where they lay",
+            (far_mass / mass - 1.0).abs()
+        );
+        assert!((far_mass / mass - 1.0).abs() < 1e-9 && off < 0.01, "as heavy, and where it was");
+        assert!(moved < crate::lod::TOGETHER, "they lie where they lay: {moved:.4} m off");
+        assert_eq!(world.awake.len(), 1, "and sleep on");
+        few.len()
+    };
+    world.wake(its(&world)[0], u32::MAX);
+    sleeps(&mut world);
+    assert_eq!(away_and_back(&mut world, "swayed"), 1, "one particle again");
+    // Freed from the ground and struck, it topples.
+    world.wake(its(&world)[0], u32::MAX);
+    assert_eq!(world.awake.len(), 1 + its(&world).len(), "all of it wakes again");
+    free(&mut world);
+    world.blow(fixed([STANDS[0], STANDS[1] + 3.0, STANDS[2]]), [2500.0, 0.0, 0.0]);
+    sleeps(&mut world);
+    let top = its(&world).iter().map(|&p| metres(world.particle(p).pos)[1]).fold(f64::MIN, f64::max);
+    assert!(top < STANDS[1] + 1.5, "it fell: its top {:.2} m up", top - STANDS[1]);
+    let all = its(&world).len();
+    assert!(away_and_back(&mut world, "fallen") * 2 < all, "fewer particles far off");
+}
+
+/** A block of wood on flat ground at STANDS, so many sites wide, high and deep: one thing, held together where its sites touch, and to nothing else. */
+#[derive(Clone, Copy)]
+struct Block([i64; 3]);
+
+impl Shape for Block {
+    fn frame(&self) -> Frame {
+        let half = |k: usize| self.0[k] as f64 * FINEST / 2.0;
+        Frame { origin: [STANDS[0] - half(0), STANDS[1], STANDS[2] - half(2)], yaw: 0.0 }
+    }
+    fn extent(&self) -> ([i64; 3], [i64; 3]) {
+        ([0; 3], self.0)
+    }
+    fn at(&self, _: [i64; 3]) -> Option<Material> {
+        Some(Material::Wood)
+    }
+    fn thing(&self) -> u32 {
+        TREE
+    }
+    fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool {
+        other.thing == mine.thing && touching(gap)
+    }
+}
+
+impl Scatter for Block {
+    fn things(&self, [x0, z0, x1, z1]: [f64; 4]) -> Vec<Arc<dyn Piece>> {
+        let here = STANDS[0] >= x0 && STANDS[0] < x1 && STANDS[2] >= z0 && STANDS[2] < z1;
+        here.then(|| Arc::new(Thing(Arc::new(*self))) as Arc<dyn Piece>).into_iter().collect()
+    }
+    fn finest(&self) -> f64 {
+        16.0
+    }
+}
+
+/** How a block is set moving: how fast along, how fast turning, and about what point. */
+type Kick = [[f64; 3]; 3];
+
+/**
+ * A block set moving, as one particle or split to its finest: at `along`
+ * (m/s), and turning at `turning` (rad/s) about the point `about` (m from
+ * the middle of its foot). Where its middle and the middle of its top
+ * are, from the middle of its foot as it stood, each sixtieth of a second
+ * for `seconds`.
+ */
+fn kicked(block: Block, fine: bool, [along, turning, about]: Kick, seconds: f64) -> Vec<[[f64; 3]; 2]> {
+    let ground = crate::ground::layer(Arc::new(Rolling::new(1, 0.0)), crate::ground::Layer::Ground);
+    let root = Many(ground.into_iter().chain(Region::root(Arc::new(block))).collect());
+    let mut world = seen_from_afar(Arc::new(root), Material::Wood, if fine { u32::MAX } else { 0 });
+    let its = those(&world, |p| thing(&world, p) == TREE);
+    let high = block.0[1] as f64 * FINEST;
+    // A point of it, carried by a particle that holds it, in its frame.
+    let held = |up: f64| -> (u32, [f32; 3]) {
+        let point = fixed([STANDS[0], STANDS[1] + up, STANDS[2]]);
+        let holds = |p: &&u32| outside(delta(point, world.particle(**p).pos), world.particle(**p).half) < 0.01;
+        let p = *its.iter().find(holds).expect("held");
+        (p, delta(point, world.particle(p).pos))
+    };
+    let marks = [held(high / 2.0), held(high - FINEST / 2.0)];
+    for &p in &its {
+        let particle = world.particle_mut(p);
+        let r = [0, 1, 2].map(|k| metres(particle.pos)[k] - STANDS[k] - about[k]);
+        let swept = [turning[1] * r[2] - turning[2] * r[1], turning[2] * r[0] - turning[0] * r[2], turning[0] * r[1] - turning[1] * r[0]];
+        (particle.vel, particle.spin) = ([0, 1, 2].map(|k| (along[k] + swept[k]) as f32), turning.map(|t| t as f32));
+    }
+    let mut track = Vec::new();
+    for _ in 0..(seconds * 60.0) as usize {
+        world.step(1.0 / 60.0, 10);
+        track.push(marks.map(|(p, arm)| {
+            let particle = world.particle(p);
+            let at = metres(moved(particle.pos, apply(&matrix(particle.turn), arm)));
+            [0, 1, 2].map(|k| at[k] - STANDS[k])
+        }));
+    }
+    track
+}
+
+/**
+ * What moves coarsely moves as it should, and as its parts do: a block of
+ * wood, as one particle and split to its finest, a hundred or so, in
+ * cases each with an answer worked out by hand. Within 3% of it; but that
+ * a block of many particles slides three times as far as it should, and
+ * as far as that is not checked of it (README.md).
+ */
+#[test]
+fn a_block_moves_as_it_should() {
+    let (pole, slab, still) = (Block([3, 12, 3]), Block([8, 2, 8]), [0.0; 3]);
+    let (wide, high, g) = (0.75f64, 3.0f64, 9.81);
+    // Toppled over an edge of its foot, turning about it: when it lies, by the angle of its middle from over that edge, stepped finely.
+    let reach = (wide * wide + high * high).sqrt() / 2.0;
+    let (lying, mut angle, mut rate, mut lies) = (std::f64::consts::FRAC_PI_2 - (wide / high).atan(), -(wide / high).atan(), 1.0, 0.0);
+    while angle < lying {
+        rate += 3.0 * g / (4.0 * reach) * angle.sin() * 1e-5;
+        (angle, lies) = (angle + rate * 1e-5, lies + 1e-5);
+    }
+    type Track = [[[f64; 3]; 2]];
+    // What is asked of a block's track: what, the answer by hand, how it is read off, and whether it holds of many particles too.
+    type Asked = (&'static str, f64, fn(&Track) -> f64, bool);
+    type Case = (Block, Kick, f64, Vec<Asked>);
+    let cases: [Case; 4] = [
+        (
+            pole,
+            [[0.0, 5.0, 0.0], still, still],
+            2.0,
+            vec![
+                (
+                    "thrown up at 5 m/s, how high it goes, m",
+                    25.0 / (2.0 * g),
+                    |t| t.iter().map(|m| m[0][1]).fold(f64::MIN, f64::max) - 1.5,
+                    true,
+                ),
+                (
+                    "and when it is down again, s",
+                    10.0 / g,
+                    |t| (t.iter().skip(20).position(|m| m[0][1] < 1.505).expect("down") + 21) as f64 / 60.0,
+                    true,
+                ),
+            ],
+        ),
+        (
+            pole,
+            [[0.0, 6.0, 0.0], [0.0, 0.0, -2.0], [0.0, 1.5, 0.0]],
+            0.5,
+            vec![(
+                "thrown up turning at 2 rad/s, how far it has turned in 0.5 s, rad",
+                1.0,
+                |t| (t[29][1][0] - t[29][0][0]).atan2(t[29][1][1] - t[29][0][1]),
+                true,
+            )],
+        ),
+        (
+            slab,
+            [[3.0, 0.0, 0.0], still, still],
+            4.0,
+            vec![("sliding at 3 m/s, how far it goes, m", 9.0 / (2.0 * 0.6 * g), |t| t[t.len() - 1][0][0], false)],
+        ),
+        (
+            pole,
+            [still, [0.0, 0.0, -1.0], [0.375, 0.0, 0.0]],
+            5.0,
+            vec![
+                (
+                    "toppled over an edge at 1 rad/s, when it lies, s",
+                    lies,
+                    |t| (t.iter().position(|m| m[0][1] < 0.425).expect("lies") + 1) as f64 / 60.0,
+                    true,
+                ),
+                ("and where its middle lies, m", 1.875, |t| t[t.len() - 1][0][0], false),
+            ],
+        ),
+    ];
+    for (block, kick, seconds, asked) in cases {
+        let (one, many) = (kicked(block, false, kick, seconds), kicked(block, true, kick, seconds));
+        for (what, should, measured, of_many) in asked {
+            let (one, many) = (measured(&one), measured(&many));
+            eprintln!("{what}: by hand {should:.3}, one particle {one:.3}, to its finest {many:.3}");
+            assert!((one / should - 1.0).abs() < 0.03, "{what}: one particle {one:.3} for {should:.3}");
+            assert!(!of_many || (many / should - 1.0).abs() < 0.03, "{what}: to its finest {many:.3} for {should:.3}");
+        }
+    }
 }
