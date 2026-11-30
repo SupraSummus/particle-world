@@ -75,26 +75,27 @@ impl Matter<'_> {
     /**
      * The bond `e` of particle `i`, as its group takes it, `at` where the
      * particles are: what the particles settle (Poses::strain), as `i`
-     * sees it. From its centre to where the bond holds; how far its point
-     * is from the other's, and how it is turned past where the other
-     * holds it; and how stiff the bond is, pulled and turned: as one
-     * iteration takes it to be to the two. Pulled along the line between
-     * them, they only move; across it, and turned, they turn too, as
-     * easily as they turn the way they turn most easily: so never
-     * stiffer to a group than to its particles.
+     * sees it, at each point the bond holds. From its centre to the point;
+     * how far the point is from the other's; and how stiff it is held: a
+     * third each of what one iteration takes the bond to be to the two.
+     * Pulled along the line between them, they only move; across it,
+     * they turn too, as easily as they turn the way they turn most
+     * easily: so never stiffer to a group than to its particles.
      */
-    fn hold(&self, at: &Poses, i: usize, e: &Edge) -> (V3, V3, V3, [[f64; 3]; 3], f64) {
+    fn hold(&self, at: &Poses, i: usize, e: &Edge) -> [(V3, V3, [[f64; 3]; 3]); 3] {
         let (j, bond) = (e.other as usize, self.bonds[e.bond as usize].as_ref().expect("a bond"));
-        let (ra, rb, apart, off) = if e.first { at.strain(bond, i, j) } else { at.strain(bond, j, i) };
-        let (ri, rj, side) = if e.first { (ra, rb, 1.0) } else { (rb, ra, -1.0) };
-        let stiff = |give: f32, compliance: f32| 1.0 / (f64::from(give) + f64::from(compliance) / f64::from(self.h * self.h));
-        let (give, turning) = (self.w[i] + self.w[j], self.nimble[i] + self.nimble[j]);
-        let along = stiff(give, bond.compliance);
-        let across = stiff(give + dot(ri, ri) * self.nimble[i] + dot(rj, rj) * self.nimble[j], bond.compliance);
-        let between = sub(ri, rj);
-        let n = between.map(|c| f64::from(c) / f64::from(dot(between, between).sqrt()).max(1e-9));
-        let pulled = std::array::from_fn(|a| std::array::from_fn(|b| (along - across) * n[a] * n[b] + if a == b { across } else { 0.0 }));
-        (ri, apart.map(|c| c * side), off.map(|c| c * side), pulled, stiff(turning, bond.twist))
+        let strain = if e.first { at.strain(bond, i, j) } else { at.strain(bond, j, i) };
+        strain.map(|(ra, rb, apart)| {
+            let (ri, rj, side) = if e.first { (ra, rb, 1.0) } else { (rb, ra, -1.0) };
+            let stiff = |give: f32| 1.0 / (f64::from(give) + f64::from(bond.compliance) / f64::from(self.h * self.h));
+            let along = stiff(self.w[i] + self.w[j]);
+            let across = stiff(self.w[i] + self.w[j] + dot(ri, ri) * self.nimble[i] + dot(rj, rj) * self.nimble[j]);
+            let between = sub(ri, rj);
+            let n = between.map(|c| f64::from(c) / f64::from(dot(between, between).sqrt()).max(1e-9));
+            let pulled =
+                std::array::from_fn(|a| std::array::from_fn(|b| (along - across) * n[a] * n[b] + if a == b { across } else { 0.0 }));
+            (ri, apart.map(|c| c * side), pulled)
+        })
     }
 }
 
@@ -196,11 +197,12 @@ impl Groups {
             for &k in &self.edges[self.from[i]..self.from[i + 1]] {
                 let e = &matter.edges[i][k as usize];
                 if e.bond != NONE {
-                    // Pulled back to where the other's point is, and turned back to as the other holds it.
-                    let (ri, apart, turned, stiff, stiff_turn) = matter.hold(poses, i, e);
-                    let pull: [f64; 3] = std::array::from_fn(|a| -(0..3).map(|b| stiff[a][b] * f64::from(apart[b])).sum::<f64>());
-                    let twist = cross(arm(add(x[i], ri, 1.0), centre), pull);
-                    (0..3).for_each(|a| (f[a], f[a + 3]) = (f[a] + pull[a], f[a + 3] + twist[a] - stiff_turn * f64::from(turned[a])));
+                    // Each point pulled back to where the other's is.
+                    for (ri, apart, stiff) in matter.hold(poses, i, e) {
+                        let pull: [f64; 3] = std::array::from_fn(|a| -(0..3).map(|b| stiff[a][b] * f64::from(apart[b])).sum::<f64>());
+                        let twist = cross(arm(add(x[i], ri, 1.0), centre), pull);
+                        (0..3).for_each(|a| (f[a], f[a + 3]) = (f[a] + pull[a], f[a + 3] + twist[a]));
+                    }
                     continue;
                 }
                 // Where two meet, what particles ask (Poses::close), as stiff as their own iteration takes
@@ -386,24 +388,24 @@ impl Level {
         }
         // Bonds: each once, from its lower end, or its awake one. One within
         // a group is not strained by its moving: it adds nothing. One between
-        // two holds a point of each together, every way alike, and each
-        // turned as the other.
+        // two holds three points of each together.
         for (i, edges) in matter.edges.iter().enumerate().take(matter.awake) {
             for e in edges {
                 let j = e.other as usize;
                 if e.bond == NONE || (j < matter.awake && (j < i || level.of[i] == level.of[j])) {
                     continue;
                 }
-                let (ri, _, _, stiff, stiff_turn) = matter.hold(at, i, e);
-                // Where it holds, from each one's group's centre: one point, as they were bonded.
-                let held = add(x[i], ri, 1.0);
-                let (gi, from_i) = (level.of[i] as usize, arm(held, level.centre[level.of[i] as usize]));
-                add_hold(&mut block[gi], &stiff, stiff_turn, 1.0, from_i, from_i);
-                if j < matter.awake {
-                    let (gj, from_j) = (level.of[j] as usize, arm(held, level.centre[level.of[j] as usize]));
-                    add_hold(&mut block[gj], &stiff, stiff_turn, 1.0, from_j, from_j);
-                    add_hold(neighbour(&mut level.off[gi], gj as u32), &stiff, stiff_turn, -1.0, from_i, from_j);
-                    add_hold(neighbour(&mut level.off[gj], gi as u32), &stiff, stiff_turn, -1.0, from_j, from_i);
+                for (ri, _, stiff) in matter.hold(at, i, e) {
+                    // Where it holds, from each one's group's centre: one point, as they were bonded.
+                    let (held, between) = (add(x[i], ri, 1.0), stiff.map(|r| r.map(|k| -k)));
+                    let (gi, from_i) = (level.of[i] as usize, arm(held, level.centre[level.of[i] as usize]));
+                    add_point(&mut block[gi], &stiff, from_i, from_i);
+                    if j < matter.awake {
+                        let (gj, from_j) = (level.of[j] as usize, arm(held, level.centre[level.of[j] as usize]));
+                        add_point(&mut block[gj], &stiff, from_j, from_j);
+                        add_point(neighbour(&mut level.off[gi], gj as u32), &between, from_i, from_j);
+                        add_point(neighbour(&mut level.off[gj], gi as u32), &between, from_j, from_i);
+                    }
                 }
             }
         }
@@ -500,16 +502,6 @@ fn add_point(block: &mut M6, k: &[[f64; 3]; 3], row: [f64; 3], column: [f64; 3])
             block[r][c] += (0..3).map(|a| pr[a][r] * kp[a][c]).sum::<f64>();
         }
     }
-}
-
-/**
- * A bond, as stiff as `stiff` pulled and `turn` turned, holding points
- * `row` and `column` from two groups' centres: as the block joining the
- * two, `sign` -1; or a group's own, 1.
- */
-fn add_hold(block: &mut M6, stiff: &[[f64; 3]; 3], turn: f64, sign: f64, row: [f64; 3], column: [f64; 3]) {
-    add_point(block, &stiff.map(|r| r.map(|k| k * sign)), row, column);
-    (3..6).for_each(|a| block[a][a] += turn * sign);
 }
 
 /** The block joining a group to `k`, among its neighbours', added if new. */

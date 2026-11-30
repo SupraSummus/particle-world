@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::generator::{Matter, Piece, even, together};
 use crate::ground::{self, Land, Layer};
 use crate::noise::{hash, mix, unit, value};
-use crate::thing::{Frame, Many, Region, Scatter, Shape, Thing, density, long, touching};
+use crate::thing::{Frame, Many, Region, Scatter, Shape, Thing, density};
 use crate::{FINEST, Material};
 
 /** Where the world's ground lies, about the middle of the root. */
@@ -99,14 +99,9 @@ impl Shape for Tree {
         Matter { mass: mw + ml, volume: wood + leaves, centre, inertia, material, thing: self.id }
     }
 
-    /** Wood holds to some wood of its trunk farther off too. */
-    fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool {
-        match (mine.material, other.material, other.thing == mine.thing) {
-            (Material::Wood, Material::Wood, true) => touching(gap) || long(mine, other, gap),
-            (_, _, true) => touching(gap),
-            (Material::Wood, m, false) => m.earth() && touching(gap),
-            _ => false,
-        }
+    /** It holds to what is of it, and its wood to the ground. */
+    fn holds(&self, mine: &Matter, other: &Matter) -> bool {
+        other.thing == mine.thing || (mine.material == Material::Wood && other.material.earth())
     }
 }
 

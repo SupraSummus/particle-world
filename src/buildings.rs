@@ -1,22 +1,17 @@
 //! What is built, as things (thing.rs): houses, a church, a bridge,
 //! haystacks; and boulders, a piece each, never split. Each on a lattice
 //! of its own, turned as it stands. Their parts hold together where they
-//! touch, as if mortared, and by long bonds; nothing built holds to the
+//! touch, as if mortared; nothing built holds to the
 //! ground: it stands on it.
 
 use std::sync::{Arc, OnceLock};
 
 use crate::generator::{Box3, Matter, Piece, even};
-use crate::thing::{Frame, Shape, Thing, counted, long, touching};
+use crate::thing::{Frame, Shape, Thing, counted};
 use crate::{FINEST, Material};
 
 /** How thick walls are. */
 const WALL: f64 = 0.5;
-
-/** Whether a building's parts hold to each other: of it, touching, or by a long bond. */
-fn mortar(mine: &Matter, other: &Matter, gap: f64) -> bool {
-    other.thing == mine.thing && (touching(gap) || long(mine, other, gap))
-}
 
 /** A house: walls round a footprint `w` by `d`, `wall` high, a gable roof along its length; a church with a tower. */
 pub struct House {
@@ -132,8 +127,8 @@ impl Shape for House {
         *self.counted.get_or_init(|| counted(self))
     }
 
-    fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool {
-        mortar(mine, other, gap)
+    fn holds(&self, mine: &Matter, other: &Matter) -> bool {
+        other.thing == mine.thing
     }
 }
 
@@ -194,8 +189,8 @@ impl Shape for Bridge {
         *self.counted.get_or_init(|| counted(self))
     }
 
-    fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool {
-        mortar(mine, other, gap)
+    fn holds(&self, mine: &Matter, other: &Matter) -> bool {
+        other.thing == mine.thing
     }
 }
 
@@ -226,8 +221,8 @@ impl Shape for Haystack {
         self.id
     }
 
-    fn holds(&self, mine: &Matter, other: &Matter, gap: f64) -> bool {
-        mortar(mine, other, gap)
+    fn holds(&self, mine: &Matter, other: &Matter) -> bool {
+        other.thing == mine.thing
     }
 }
 
