@@ -19,7 +19,7 @@ use std::sync::Arc;
 use crate::generator::{Matter, Piece};
 use crate::noise::mix;
 use crate::turn::{Mat, Quat, UNTURNED, V3, about, add, apply, cross, dot, inverted, length, matrix, sub};
-use crate::{FINEST, NONE, Node, Particle, Pos, UNIT, World, class, delta, fixed, placed};
+use crate::{FINEST, Material, NONE, Node, Particle, Pos, UNIT, World, class, delta, fixed, placed};
 
 /** How near a piece may be, in sizes of it, before it is split. */
 pub const DETAIL: f64 = 32.0;
@@ -71,6 +71,7 @@ impl World {
             round: 0.0,
             mass: matter.mass as f32,
             material: matter.material,
+            heat: 0,
             level: 0,
             shade: mix(born.iter().fold(0, |h, &x| mix(h ^ x as u64))) as u8,
             awake: false,
@@ -92,27 +93,33 @@ impl World {
      * that touch that are: the nearest, if none. Moving, its parts go on
      * as it went, bonded as they hold, turning about their centre of mass:
      * with its momentum and its angular momentum, and its energy too
-     * where their inertias add up to its own.
+     * where their inertias add up to its own. Its heat is theirs, each as
+     * warm; and of ash, they are ash.
      */
     pub(crate) fn split(&mut self, n: u32) {
         let centre = self.nodes[n as usize].matter.centre;
         // A node with no particle has no matter, or it was taken away: its parts are where it would be.
-        let (mut pos, mut turn, mut held, mut went) = (fixed(centre), UNTURNED, Vec::new(), None);
+        let (mut pos, mut turn, mut held, mut went, mut heat) = (fixed(centre), UNTURNED, Vec::new(), None, 0);
         if let Some(p) = self.nodes[n as usize].particle {
             let particle = self.particle(p);
-            (pos, turn, held) = (particle.pos, particle.turn, self.bonded(p));
+            (pos, turn, held, heat) = (particle.pos, particle.turn, self.bonded(p), particle.heat);
             went = particle.awake.then(|| self.going(&[p]));
             self.remove(p);
         }
         let (parts, path) = (self.nodes[n as usize].piece.split(), self.nodes[n as usize].path);
         let mut children = Vec::with_capacity(parts.len());
-        for (i, (part, matter)) in weighed(&self.nodes[n as usize].matter, parts).into_iter().enumerate() {
+        let ash = self.nodes[n as usize].matter.material == Material::Ash;
+        for (i, (part, mut matter)) in weighed(&self.nodes[n as usize].matter, parts).into_iter().enumerate() {
+            if ash {
+                matter.material = Material::Ash;
+            }
             let child = self.node(part, matter, n, mix(path ^ (i as u64 + 1)));
             self.birth(child, placed(pos, turn, [0, 1, 2].map(|k| matter.centre[k] - centre[k])), turn);
             children.push(child);
         }
         let born: Vec<u32> = children.iter().filter_map(|&c| self.nodes[c as usize].particle).collect();
         self.nodes[n as usize].children = Some(children);
+        self.share(heat, &born);
         for q in held {
             let touching: Vec<u32> = born.iter().copied().filter(|&p| self.touching(p, q)).collect();
             let far = |p: &u32| length(delta(self.particle(*p).pos, self.particle(q).pos));
@@ -131,6 +138,21 @@ impl World {
             let arm = sub(delta(particle.pos, first), parts.middle);
             (particle.vel, particle.spin) = (add(went.vel, cross(spin, arm), 1.0), spin);
         }
+    }
+
+    /** Shares `heat` among `parts`, by what a kelvin is to each: as warm, to the unit, what is left over to the first. */
+    fn share(&mut self, heat: i64, parts: &[u32]) {
+        if heat == 0 || parts.is_empty() {
+            return;
+        }
+        let all: f64 = parts.iter().map(|&p| self.capacity(p)).sum();
+        let mut left = heat;
+        for &p in parts {
+            let part = (heat as f64 * self.capacity(p) / all) as i64;
+            (self.particle_mut(p).heat, left) = (part, left - part);
+        }
+        self.particle_mut(parts[0]).heat += left;
+        self.hot.extend(parts);
     }
 
     /**
@@ -167,6 +189,7 @@ impl World {
      * was, to the bit, and so is all of matter that never moved. What its
      * parts were bonded with, it is. Moving, it goes on with their
      * momentum, and their angular momentum about their centre of mass.
+     * It holds their heat, and is ash if they all are.
      * Whether it merged.
      */
     fn merge(&mut self, n: u32) -> bool {
@@ -181,6 +204,10 @@ impl World {
             (placed(first.pos, first.turn, [0, 1, 2].map(|k| centre[k] - born[k])), first.turn)
         });
         let went = parts.first().filter(|&&p| self.particle(p).awake).map(|_| self.going(&parts));
+        let heat: i64 = parts.iter().map(|&p| self.particle(p).heat).sum();
+        if !parts.is_empty() && parts.iter().all(|&p| self.particle(p).material == Material::Ash) {
+            self.nodes[n as usize].matter.material = Material::Ash;
+        }
         let mut held: Vec<u32> = parts.iter().flat_map(|&p| self.bonded(p)).filter(|q| !parts.contains(q)).collect();
         held.sort_unstable();
         held.dedup();
@@ -194,6 +221,7 @@ impl World {
         let (pos, turn) = lies.unwrap_or((fixed(centre), UNTURNED));
         self.birth(n, pos, turn);
         if let Some(p) = self.nodes[n as usize].particle {
+            self.share(heat, &[p]);
             for q in held {
                 self.bond(p, q);
             }

@@ -83,7 +83,7 @@ fn ui(game: &mut Game, ui: &mut egui::Ui) -> egui::Rect {
         });
         let [x, y, z] = game.eye_metres();
         ui.label(format!("eye {x:.1} {y:.1} {z:.1} m  yaw {:.0}  pitch {:.0}", game.yaw, game.pitch));
-        ui.label("WASD, Space/Shift, arrows or drag\nWalking: Space jumps\nClick chops, right click pushes");
+        ui.label("WASD, Space/Shift, arrows or drag\nWalking: Space jumps\nClick chops, right click pushes, middle click kindles");
     });
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
@@ -110,6 +110,8 @@ fn ui(game: &mut Game, ui: &mut egui::Ui) -> egui::Rect {
                     game.world.chop(eye.at, ray);
                 } else if response.secondary_clicked() {
                     game.world.push(eye.at, ray, 4.0);
+                } else if response.middle_clicked() {
+                    game.world.light(eye.at, ray);
                 }
             }
             game.update(held);

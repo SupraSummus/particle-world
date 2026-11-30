@@ -17,7 +17,7 @@ mod meet;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::turn::{Mat, Quat, V3, about, add, angle, apply, back, cross, dot, inverse, inverted, length, matrix, mul, sub, turned};
-use crate::{Bond, Cell, FINEST, Material, NONE, Pos, ROOT, World, delta, moved, outside, size};
+use crate::{Bond, Cells, FINEST, Material, NONE, Pos, World, delta, moved, outside, size};
 use meet::{Point, Solid, meet};
 
 const GRAVITY: f32 = 9.81;
@@ -190,7 +190,17 @@ pub struct Stepped {
 impl World {
     /** Asleep particles whose boxes may come within `r` of `p` along each axis, of any class. */
     pub(crate) fn near(&self, p: Pos, r: f32, each: impl FnMut(u32)) {
-        found(&self.still, &self.still_count, p, r, each);
+        found(&self.still, p, r, each);
+    }
+
+    /** The awake but the walker, by class as the asleep are, in cells twice as wide as the finest at least. */
+    pub(crate) fn moving(&self) -> Cells {
+        let mut moving = Cells::default();
+        for &a in self.awake.iter().filter(|&&a| a != self.player) {
+            let level = crate::class(self.particle(a).reach()).max(1);
+            moving[level as usize].entry(World::cell(self.particle(a).pos, level)).or_default().push(a);
+        }
+        moving
     }
 
     /**
@@ -202,18 +212,7 @@ impl World {
         let movers: Vec<u32> = self.awake.iter().copied().filter(|&a| !(a == player && self.flying)).collect();
         // How far one may go in a step, as far as contacts look: no farther than a fine particle's size, a step.
         let margin = |p: &crate::Particle| (p.speed() * dt * 1.5).min(MARGIN) + 0.01;
-        // Awake ones, by class as the asleep are, in cells twice as wide as the finest at least.
-        let mut moving: crate::Map<Cell, Vec<u32>> = crate::Map::default();
-        let mut count = [0; ROOT as usize + 1];
-        for &a in &movers {
-            if a != player {
-                let level = crate::class(self.particle(a).reach()).max(1);
-                moving.entry((level, World::cell(self.particle(a).pos, level))).or_default().push(a);
-                count[level as usize] += 1;
-            }
-        }
-        let world = self;
-        let (moving, count) = (&moving, &count);
+        let (world, moving) = (self, &self.moving());
         let find = |k: usize| {
             let (a, mut pairs) = (movers[k], Vec::new());
             let pa = world.particle(a);
@@ -232,7 +231,7 @@ impl World {
             let r = pa.reach() + ma + MARGIN + 0.01;
             world.near(pa.pos, r, &mut consider);
             // Awake ones: each pair once, the walker with all.
-            found(moving, count, pa.pos, r, |b| {
+            found(moving, pa.pos, r, |b| {
                 if b > a || a == player {
                     consider(b);
                 }
@@ -583,6 +582,7 @@ impl World {
                 self.pin(node);
             }
             // Its neighbours keep what they held of it: woken, they would not bond again.
+            self.lost += self.particle(q).heat;
             self.remove(q);
         }
         true
@@ -661,22 +661,25 @@ impl World {
 }
 
 /**
- * The particles `by` their classes and cells, `count` of each class, whose
- * boxes may come within `r` of `p` along each axis: a class's reach half
- * its cells wide.
+ * The particles `by` their classes and cells whose boxes may come within
+ * `r` of `p` along each axis: a class's reach half its cells wide. By the
+ * cells that near, or by those that hold any, whichever are fewer: a
+ * particle tens of metres wide is near millions of the finest cells.
  */
-fn found(by: &crate::Map<Cell, Vec<u32>>, count: &[usize], p: Pos, r: f32, mut each: impl FnMut(u32)) {
-    for level in 0..=ROOT {
-        if count[level as usize] == 0 {
+pub(crate) fn found(by: &Cells, p: Pos, r: f32, mut each: impl FnMut(u32)) {
+    for (level, cells) in by.iter().enumerate().filter(|(_, cells)| !cells.is_empty()) {
+        let reach = r + size(level as u8) as f32 / 2.0;
+        let lo = World::cell(moved(p, [-reach; 3]), level as u8);
+        let hi = World::cell(moved(p, [reach; 3]), level as u8);
+        if (0..3).map(|i| (hi[i] - lo[i] + 1) as f64).product::<f64>() > cells.len() as f64 {
+            let near = cells.iter().filter(|(c, _)| (0..3).all(|i| lo[i] <= c[i] && c[i] <= hi[i]));
+            near.for_each(|(_, list)| list.iter().for_each(|&q| each(q)));
             continue;
         }
-        let reach = r + size(level) as f32 / 2.0;
-        let lo = World::cell(moved(p, [-reach; 3]), level);
-        let hi = World::cell(moved(p, [reach; 3]), level);
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
-                    if let Some(list) = by.get(&(level, [x, y, z])) {
+                    if let Some(list) = cells.get(&[x, y, z]) {
                         list.iter().for_each(|&q| each(q));
                     }
                 }

@@ -7,6 +7,7 @@
 //! world, split near the eye into the pieces its generator says, merged
 //! far from it (lod.rs, generator.rs); what one sees is main.rs's. Matter
 //! rests asleep, where its node's frame has it, till woken (sim.rs).
+//! Each particle holds heat, passed to those it touches (heat.rs).
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -16,6 +17,7 @@ pub mod buildings;
 pub mod forest;
 pub mod generator;
 pub mod ground;
+mod heat;
 mod lod;
 pub mod noise;
 mod sim;
@@ -100,12 +102,18 @@ pub enum Material {
     Tile,
     /** The walker's. */
     Flesh,
+    /** What is left of what burnt. */
+    Ash,
 }
 
 /**
  * What a material is like: kg/m³, its colour (sRGB), its friction; how
  * stiff it is (Young's modulus, Pa) and how strong pulled (Pa). Whether it
- * holds to another its generator says, how much its material does.
+ * holds to another its generator says, how much its material does. What
+ * a kilogram of it holds of heat a kelvin, J; how readily heat goes
+ * through it, W/(m K): through what burns, as its flames carry it, not as
+ * it conducts; and how warm it kindles, K over the air: never, if it does
+ * not burn.
  *
  * As stiff as the world's, about, but stronger: matter settling once woken
  * stretches its bonds farther than real stone or wood would bear, as a
@@ -117,6 +125,9 @@ pub struct Props {
     pub friction: f32,
     pub stiffness: f32,
     pub strength: f32,
+    pub holds: f32,
+    pub passes: f32,
+    pub kindles: f32,
 }
 
 impl Material {
@@ -127,7 +138,19 @@ impl Material {
     }
 
     pub fn props(self) -> Props {
-        let p = |density, color, friction, (stiffness, strength)| Props { density, color, friction, stiffness, strength };
+        // Heat: stone and earth, water, flesh, and what burns.
+        let never = f32::INFINITY;
+        let heat = |m: Material| match m {
+            Material::Water => (4200.0, 0.6, never),
+            Material::Flesh => (3500.0, 0.5, never),
+            Material::Wood => (1700.0, 200.0, 300.0),
+            Material::Leaves | Material::Hay => (1700.0, 200.0, 250.0),
+            _ => (800.0, 1.0, never),
+        };
+        let p = |density, color, friction, (stiffness, strength)| {
+            let (holds, passes, kindles) = heat(self);
+            Props { density, color, friction, stiffness, strength, holds, passes, kindles }
+        };
         // The ground holds roots; water and flesh hold nothing.
         let (ground, wood, soft, stony, loose) = ((2e8, 8e6), (1e10, 4e8), (4e6, 1.2e6), (2e10, 4e8), (2e9, 0.0));
         match self {
@@ -148,6 +171,7 @@ impl Material {
             Material::Tile => p(1800.0, [160, 70, 48], 0.7, stony),
             // A walker's body as large as a sphere 0.4 m wide.
             Material::Flesh => p(300.0, [220, 180, 150], 0.0, loose),
+            Material::Ash => p(35.0, [52, 50, 48], 0.6, soft),
         }
     }
 }
@@ -169,6 +193,8 @@ pub struct Particle {
     pub round: f32,
     pub mass: f32,
     pub material: Material,
+    /** The heat it holds over what it has as warm as the air, in whole units (heat.rs). */
+    pub heat: i64,
     /** The class of grid cells it is found in. */
     pub level: u8,
     /** A shade of its material, by where it was born. */
@@ -237,8 +263,8 @@ pub struct Node {
     pub path: u64,
 }
 
-/** Keys of cells. */
-pub type Cell = (u8, [i64; 3]);
+/** Particles by their class, and by the cell of its grid their centre is in. */
+pub type Cells = [Map<[i64; 3], Vec<u32>>; ROOT as usize + 1];
 
 /** A fast hash for cells (FxHash's). */
 #[derive(Default)]
@@ -283,10 +309,8 @@ pub struct World {
     pub bonds: Vec<Option<Bond>>,
     free_bonds: Vec<u32>,
     pub awake: Vec<u32>,
-    /** Particles asleep, by class and the cell their centre is in. */
-    still: Map<Cell, Vec<u32>>,
-    /** How many asleep in each class. */
-    still_count: [usize; ROOT as usize + 1],
+    /** Particles asleep. */
+    still: Cells,
     pub nodes: Vec<Node>,
     free_nodes: Vec<u32>,
     /** The walker: a particle too, awake always. */
@@ -299,6 +323,11 @@ pub struct World {
     pub threads: usize,
     /** Particles moving matter struck, to wake. */
     pub struck: Vec<u32>,
+    /** Particles that hold heat, and maybe some that no longer do: heat.rs sorts them out each step. */
+    hot: Vec<u32>,
+    /** All the heat ever made, by burning and by hand, and all lost, to the air and with matter taken away: the heat in matter is their difference. */
+    pub made: i64,
+    pub lost: i64,
 }
 
 const NONE: u32 = u32::MAX;
@@ -312,8 +341,7 @@ impl World {
             bonds: Vec::new(),
             free_bonds: Vec::new(),
             awake: Vec::new(),
-            still: Map::default(),
-            still_count: [0; ROOT as usize + 1],
+            still: Cells::default(),
             nodes: Vec::new(),
             free_nodes: Vec::new(),
             player: NONE,
@@ -321,6 +349,9 @@ impl World {
             grounded: false,
             threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
             struck: Vec::new(),
+            hot: Vec::new(),
+            made: 0,
+            lost: 0,
         };
         let (mass, density) = (80.0, Material::Flesh.props().density);
         let round = generator::radius(f64::from(mass / density)) as f32;
@@ -333,6 +364,7 @@ impl World {
             round,
             mass,
             material: Material::Flesh,
+            heat: 0,
             level: class(round),
             shade: 0,
             awake: true,
@@ -404,20 +436,16 @@ impl World {
 
     fn rest(&mut self, p: u32) {
         let (pos, level) = (self.particle(p).pos, self.particle(p).level);
-        self.still.entry((level, World::cell(pos, level))).or_default().push(p);
-        self.still_count[level as usize] += 1;
+        self.still[level as usize].entry(World::cell(pos, level)).or_default().push(p);
     }
 
     fn unrest(&mut self, p: u32) {
         let (pos, level) = (self.particle(p).pos, self.particle(p).level);
-        let key = (level, World::cell(pos, level));
-        if let Some(list) = self.still.get_mut(&key) {
-            if let Some(i) = list.iter().position(|&q| q == p) {
-                list.swap_remove(i);
-                self.still_count[level as usize] -= 1;
-            }
+        let (cells, key) = (&mut self.still[level as usize], World::cell(pos, level));
+        if let Some(list) = cells.get_mut(&key) {
+            list.retain(|&q| q != p);
             if list.is_empty() {
-                self.still.remove(&key);
+                cells.remove(&key);
             }
         }
     }

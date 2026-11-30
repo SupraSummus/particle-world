@@ -157,6 +157,7 @@ impl Game {
         let start = Instant::now();
         self.world.step(DT, SUBSTEPS);
         self.world.wake_struck();
+        self.world.warm(DT);
         let stepped = Instant::now();
         // Split anew once the eye has gone a finest particle's size, or what was left to do.
         let eye = self.eye_metres();
