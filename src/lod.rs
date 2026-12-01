@@ -433,15 +433,14 @@ impl World {
     }
 
     /**
-     * Splits node `n` where it is within `r` of `at`, and its parts so,
-     * while `finer` says of each that it is to be finer. Those born are
-     * asked to be as fine, now.
+     * Splits node `n`, and its parts so, while `finer` says of each that
+     * it is to be finer. Those born are asked to be as fine, now.
      */
-    pub(crate) fn rend(&mut self, n: u32, at: Pos, r: f32, finer: impl Fn(&World, u32) -> bool) {
+    pub(crate) fn rend(&mut self, n: u32, finer: impl Fn(&World, u32) -> bool) {
         let mut stack = vec![n];
         while let Some(n) = stack.pop() {
             let Some(p) = self.nodes[n as usize].particle else { continue };
-            if self.particle(p).out(at) > r || !self.nodes[n as usize].piece.divisible() || !finer(self, p) {
+            if !self.nodes[n as usize].piece.divisible() || !finer(self, p) {
                 continue;
             }
             self.split(n);
@@ -455,15 +454,14 @@ impl World {
     }
 
     /**
-     * Whether `p`'s box is mostly empty, less than half full of its
+     * Whether node `n`'s box is mostly empty, less than half full of its
      * matter, and it has parts to say where that is: met, it is met
      * where its matter may not be.
      */
-    pub(crate) fn loose(&self, p: u32) -> bool {
-        let particle = self.particle(p);
+    pub(crate) fn loose(&self, n: u32) -> bool {
         self.nodes
-            .get(particle.node as usize)
-            .is_some_and(|n| n.piece.divisible() && n.matter.volume < 4.0 * particle.half.iter().map(|&h| f64::from(h)).product::<f64>())
+            .get(n as usize)
+            .is_some_and(|n| n.piece.divisible() && n.matter.volume < 4.0 * n.half.iter().map(|&h| f64::from(h)).product::<f64>())
     }
 
     /** Splits and merges nodes for an eye at `eye` (metres), at most `budget` of them: how many. */

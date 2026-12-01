@@ -248,8 +248,11 @@ there and no farther, each time down the tree as far as the need goes
 - **where moving matter strikes it asleep**, to its finest there,
   and what is struck then wakes.
 
-The first two before a step moves anything (`met` in `src/sim.rs`):
+The first two before a step moves anything, by one measure
+(`wants` in `src/sim.rs`):
 found after, a box had already been stopped by what it did not meet.
+It is asked of two that meet, not lying as generated (born so, they rest so),
+then of the parts of either as of it, down as far as it holds.
 Awake parts that keep to each other are one particle again
 (`knit` in `src/lod.rs`):
 lying where the first of them has the others, within a millimetre,
@@ -581,6 +584,11 @@ No bond broke by what it carries.
   Its crown woke the river it fell across, which flows on (below).
   Replayed by the window's way, `--replay`, it fell into it,
   and 4 s later 2800 of the river's water and 490 of its bed were awake.
+- **It is a lottery since.** `MARGIN` 0.1% wider, and nothing else,
+  the tree bounces a metre up and down for seconds, and is awake at 90 s.
+  Split by need as `wants` has it, a leaf of it is spun to 48 m/s,
+  past the 30 the test allows, and the tree sleeps at 61 s.
+  Such a test tells a law only by many cuts or many margins.
 - **The river runs away, struck.**
   Water holds to nothing and slides with no friction,
   faster down its bed, and wakes what it strikes.
@@ -941,9 +949,19 @@ What was tried for the rule, and left:
 - **What touches kept from merging by a mark each step.**
   Left for the one measure: read where matter would be split,
   and where it would be made one.
-- **That one measure as one function.** Tried last:
-  the tests passed, and a tree took twelve times as long. Why was not found;
-  it is two pieces of code that say the same.
+- **That one measure as two functions**, for splitting and for merging,
+  and a third for how far down, by a mass and a place.
+  As one it once took a tree twelve times as long; why was not found.
+  As one now (`wants`), the tree fallen as a trunk and a crown
+  takes 35 s of test for 34, and lies in 781 particles for 811.
+- **Lying as generated asked of each part, as it is split.**
+  A part near where two meet lies so when its whole does not,
+  turned as far but smaller: a heavy piece of trunk was not split
+  for the leaves it pressed on, and the tree fallen trembled on.
+- **Lying as generated asked of what is mostly empty alone.**
+  A block made one in flight, a few sites at a time,
+  was asked to be finer by its neighbours not yet made one,
+  touching it at a corner.
 
 What it is not: simple.
 Matter is split for five reasons, at four moments of a step;
@@ -1091,6 +1109,15 @@ what still holds:
 - **A particle bonded only to what sleeps is a group of its own** (the model):
   alone it was too slow for many bonds; with its share it may not be. Not tried.
 - **Leaves held at a corner alone hang in the air**, asleep, as their tree falls.
+- **A leaf bonded one way to clumps far heavier is spun up**, in some cuts:
+  48 m/s in the tree felled in the window (what was found, a tree felled).
+- **Whether two lie as generated is judged by their size**
+  (`apart` in `src/lib.rs`): turned as far, a large box is off more,
+  so a whole may not lie so where its parts do.
+  Asked of two that meet, and of their parts as of them, it does no harm yet.
+- **The walker is a particle of no node**: a case of its own
+  wherever a particle's node is read, a dozen places.
+  A node of its own, never split, would end them.
 - **A particle is of one material**: one of several burns as its heaviest does,
   so all that burns burns as fast, and a fire merged into the world whole,
   which is rock, goes out.
@@ -1108,9 +1135,6 @@ what still holds:
   a crown falling is its box, till it meets the ground.
   What is seen and what moves are one cut still;
   a particle could be drawn as its parts.
-- **The measure of need is written twice**, for splitting and for merging
-  (`met` and `asked_finer` in `src/sim.rs`); as one function a tree took
-  twelve times as long (what was found, cost).
 - **Each particle settles what it meets with that alone**,
   so the heavier is split down to the lighter where they meet
   (the model), and a trunk is as fine as the leaves it lies on.
@@ -1169,6 +1193,9 @@ cargo test --release a_step_costs -- --ignored --nocapture
 
 So are the tree felled in the window, replayed (`the_tree_felled`),
 and the beam held at one end (`a_beam_held`), a few minutes each.
+The replay is chaotic: a margin 0.1% wider decides whether the tree sleeps.
+One pass or fail of it says little;
+a change that keeps what the tests print to the bit says much.
 
 What happens is told on stderr, by the world's clock, as the panel shows it,
 to match a recording of the window:
