@@ -40,9 +40,6 @@ pub const REACH: f32 = 6.0;
 /** How near where a chop strikes the boxes it takes away come, m. */
 const CHOP: f32 = 0.1;
 
-/** How much of the mean of its corrections a particle takes: over 1, as Jacobi's converge slowly (Macklin et al. 2014). */
-const RELAX: f32 = 1.5;
-
 /**
  * A bond or a contact, as one of its ends sees it: whether as its first.
  * A contact has no bond, and is of a pair.
@@ -125,16 +122,6 @@ impl Poses {
     }
 
     /**
-     * How easily a point `ri` from `i`'s centre and one `rj` from `j`'s
-     * part along `n`, each as heavy as `w` says: along, and turning. And
-     * how pushing `i` there along `n` turns it.
-     */
-    fn give(&self, w: &[f32], (i, ri): (usize, V3), (j, rj): (usize, V3), n: V3) -> (V3, f32) {
-        let (ci, cj) = (cross(ri, n), cross(rj, n));
-        (ci, w[i] + dot(ci, apply(&self.easy[i], ci)) + w[j] + dot(cj, apply(&self.easy[j], cj)))
-    }
-
-    /**
      * The one thing a point held asks, of a bond or where two meet: a
      * point `ri` from `i`'s centre is `gap` from where one `rj` from `j`'s
      * holds it, and the gap is to close: as much as closes it, less as the
@@ -146,7 +133,7 @@ impl Poses {
             let way = gap.map(|c| c / far);
             let (ci, cj) = (cross(ri, way), cross(rj, way));
             let turns = [apply(&self.easy[i], ci), apply(&self.easy[j], cj)];
-            Pull { way, hard: (far / (w[i] + dot(ci, turns[0]) + w[j] + dot(cj, turns[1]) + soft)).min(limit), turns }
+            Pull { way, hard: (far / (w[i] + dot(ci, turns[0]) + w[j] + dot(cj, turns[1]) + soft)).min(limit), turns, levers: [ci, cj] }
         })
     }
 }
@@ -160,6 +147,7 @@ struct Pull {
     way: V3,
     hard: f32,
     turns: [V3; 2],
+    levers: [V3; 2],
 }
 
 impl Pull {
@@ -168,11 +156,73 @@ impl Pull {
         let hard = if second { self.hard } else { -self.hard };
         (self.way.map(|c| c * hard * w), self.turns[usize::from(second)].map(|c| c * hard))
     }
+
+    /**
+     * Adds to `ways` how it lies in the six ways its first end, or its
+     * second, moves: the projection onto the move that closes it, as if
+     * it alone were asked, for one moved as easily as `w`. Rank one.
+     */
+    fn lies(&self, w: f32, second: bool, ways: &mut M6) {
+        let k = usize::from(second);
+        let (lever, turn) = (self.levers[k], self.turns[k]);
+        let moved: [f64; 6] = std::array::from_fn(|a| f64::from(if a < 3 { self.way[a] * w } else { turn[a - 3] }));
+        let by: [f64; 6] = std::array::from_fn(|a| f64::from(if a < 3 { self.way[a] } else { lever[a - 3] }));
+        let easily = f64::from(w + dot(lever, turn));
+        (0..6).for_each(|r| (0..6).for_each(|c| ways[r][c] += moved[r] * by[c] / easily));
+    }
 }
 
-/** `by`, along and turning, added to `sum`. */
-fn asked(sum: &mut (V3, V3), by: (V3, V3)) {
-    *sum = (add(sum.0, by.0, 1.0), add(sum.1, by.1, 1.0));
+type M6 = [[f64; 6]; 6];
+
+/**
+ * The most that asks lying `ways` move a particle together: the largest
+ * eigenvalue of their sum of projections, from above, as the eighth root
+ * of the trace of its eighth power. At most 6^(1/8), 1.25, times too much.
+ */
+fn most(ways: &M6) -> f64 {
+    // Over its trace, each time it is squared, lest it overflow: λ = t₀ t₁^(1/2) t₂^(1/4) tr(m₃)^(1/8).
+    let (mut m, mut most, mut root) = (*ways, 1.0f64, 1.0f64);
+    for _ in 0..3 {
+        let t = (0..6).map(|i| m[i][i]).sum::<f64>();
+        if t <= 0.0 {
+            return 0.0;
+        }
+        most *= t.powf(root);
+        m = std::array::from_fn(|r| std::array::from_fn(|c| (0..6).map(|k| m[r][k] * m[k][c]).sum::<f64>() / (t * t)));
+        root /= 2.0;
+    }
+    most * (0..6).map(|i| m[i][i]).sum::<f64>().powf(root)
+}
+
+/**
+ * What is asked of a particle: what its asks move it by, along and
+ * turning, summed; how they lie to each other (Pull::lies); and how many.
+ */
+#[derive(Default)]
+struct Asking {
+    sum: (V3, V3),
+    ways: M6,
+    asks: usize,
+}
+
+impl Asking {
+    /** `pull`, asked of it, one moved as easily as `w`, as its second end or its first. */
+    fn ask(&mut self, pull: &Pull, w: f32, second: bool) {
+        let (along, turning) = pull.moves(w, second);
+        self.sum = (add(self.sum.0, along, 1.0), add(self.sum.1, turning, 1.0));
+        pull.lies(w, second, &mut self.ways);
+        self.asks += 1;
+    }
+
+    /**
+     * How far it moves for all asked of it, along and turning: as much of
+     * their sum as closes what is asked most (most). Asked anything, one
+     * ask at least is asked most, so it takes no more than all of one.
+     */
+    fn moved(&self) -> (V3, V3) {
+        let share = (1.0 / most(&self.ways).max(1.0)) as f32;
+        (self.sum.0.map(|c| c * share), self.sum.1.map(|c| c * share))
+    }
 }
 
 /** `each` of 0 to `n`, in order: on threads, by chunks of `least` at least; on this one, if they are one chunk. */
@@ -344,7 +394,8 @@ impl World {
      * Each iteration is Jacobi's, gathered: each awake particle reads its
      * neighbours' places and turns as they were, and works out its own
      * correction, along and turning, from each of its bonds and contacts,
-     * in an order of its own (by neighbour), then takes their mean. What
+     * in an order of its own (by neighbour), then as much of their sum as
+     * closes what is asked most (Pull::lies, most). What
      * moves it is its neighbours alone; particles are moved on threads,
      * each by one, and the same bit for bit on any number of them. A bond
      * is worked out by both its ends, each to the same bits (as its first
@@ -481,25 +532,17 @@ impl World {
             groups.correct(&matter, &mut at, (&prev, &prev_turn), &touches);
             at.frames(&easy);
             let (at_was, prev, prev_turn, came, came_spin, start_turn) = (&at, &prev, &prev_turn, &came, &came_spin, &start_turn);
-            // Where it goes and how it is turned; whether the walker stands; what asleep it struck, and where; how many asks.
-            let gather = |i: usize| -> (V3, Quat, bool, Option<(u32, V3)>, usize) {
+            // What is asked of each; whether the walker stands; what asleep it struck, and where.
+            let gather = |i: usize| -> (Asking, bool, Option<(u32, V3)>) {
                 let at = at_was;
-                // What its bonds ask of it, along and turning, summed, and how many asks;
-                // and what the points it meets others at ask, and how many are pressed.
-                let (mut held, mut count) = (([0.0f32; 3], [0.0f32; 3]), 0.0f32);
-                let (mut met, mut pressed) = (([0.0f32; 3], [0.0f32; 3]), 0.0f32);
-                let (mut grounded, mut struck) = (false, None);
+                let (mut asking, mut grounded, mut struck) = (Asking::default(), false, None);
                 for e in &edges[i] {
                     let j = e.other as usize;
                     if e.bond != NONE {
-                        // As its first end sees it, by both.
+                        // As its first end sees it, by both: its three points held.
                         let bond = bonds[e.bond as usize].as_ref().expect("a bond");
                         let (a, b) = if e.first { (i, j) } else { (j, i) };
-                        // Its three points held: three asks.
-                        for pull in at.held(&w, bond, a, b, h).into_iter().flatten() {
-                            asked(&mut held, pull.moves(w[i], !e.first));
-                        }
-                        count += 3.0;
+                        at.held(&w, bond, a, b, h).iter().flatten().for_each(|pull| asking.ask(pull, w[i], !e.first));
                         continue;
                     }
                     for point in &touches[e.pair as usize] {
@@ -518,34 +561,29 @@ impl World {
                         // And across, from sliding as it has this substep: no harder than it is pushed, times friction.
                         let slid = at.slid((prev, prev_turn), point, e.first, (i, ri), (j, rj), n);
                         let rub = at.close(&w, (i, ri), (j, rj), slid, 0.0, mu[i].min(mu[j]) * push.hard);
-                        for pull in [Some(push), rub].into_iter().flatten() {
-                            asked(&mut met, pull.moves(w[i], false));
-                        }
-                        pressed += 1.0;
+                        [Some(push), rub].iter().flatten().for_each(|pull| asking.ask(pull, w[i], false));
                     }
                 }
-                let (mut x, mut by) = (at.x[i], [0.0; 3]);
-                for ((along, turning), share) in [(held, RELAX / count), (met, 1.0 / pressed)] {
-                    if share.is_finite() {
-                        (x, by) = (add(x, along, share), add(by, turning, share));
-                    }
-                }
-                (x, turned(at.q[i], by), grounded, struck, (count + pressed) as usize)
+                (asking, grounded, struck)
             };
             let gathered = spread(threads, awake, 256, gather);
-            grounded = gathered.iter().any(|g| g.2);
-            struck.extend(gathered.iter().filter_map(|g| g.3));
-            asks += gathered.iter().map(|g| g.4).sum::<usize>();
-            for (i, (x, q, ..)) in gathered.iter().enumerate() {
-                v[i] = sub(*x, prev[i]).map(|d| d / h * drag[i]);
-                spin[i] = angle(mul(*q, inverse(prev_q[i]))).map(|a| a / h * drag[i]);
+            grounded = gathered.iter().any(|g| g.1);
+            struck.extend(gathered.iter().filter_map(|g| g.2));
+            asks += gathered.iter().map(|g| g.0.asks).sum::<usize>();
+            for (i, (asking, ..)) in gathered.iter().enumerate() {
+                let (along, turning) = asking.moved();
+                let (x, q) = (add(at.x[i], along, 1.0), turned(at.q[i], turning));
+                v[i] = sub(x, prev[i]).map(|d| d / h * drag[i]);
+                spin[i] = angle(mul(q, inverse(prev_q[i]))).map(|a| a / h * drag[i]);
+                (at.x[i], at.q[i]) = (x, q);
             }
             // What a contact pushed apart goes on as fast as it was pushed:
             // each contact takes back the speed it gave the two apart, past
-            // what they came with (README.md, "A contact stops").
+            // what they came with (README.md, "A contact stops"): asked as a
+            // point is held, of their speeds.
             let (now, now_spin) = (&v, &spin);
-            let slowing = |i: usize| -> (V3, V3) {
-                let (mut slow, mut slow_turn, mut count) = ([0.0f32; 3], [0.0f32; 3], 0.0f32);
+            let slowing = |i: usize| -> Asking {
+                let mut asking = Asking::default();
                 for e in edges[i].iter().filter(|e| e.bond == NONE) {
                     let j = e.other as usize;
                     for point in &touches[e.pair as usize] {
@@ -554,20 +592,16 @@ impl World {
                         let parting =
                             |v: &[V3], spin: &[V3]| dot(n, sub(add(v[i], cross(spin[i], ri), 1.0), add(v[j], cross(spin[j], rj), 1.0)));
                         let given = parting(now, now_spin) - parting(came, came_spin).max(0.0);
-                        if given > 0.0 {
-                            let (ci, give) = at.give(&w, (i, ri), (j, rj), n);
-                            slow = add(slow, n, -given / give * w[i]);
-                            slow_turn = add(slow_turn, apply(&at.easy[i], ci), -given / give);
-                            count += 1.0;
+                        if let Some(pull) = at.close(&w, (i, ri), (j, rj), n.map(|c| c * given.max(0.0)), 0.0, f32::MAX) {
+                            asking.ask(&pull, w[i], false);
                         }
                     }
                 }
-                if count > 0.0 { (add(now[i], slow, 1.0 / count), add(now_spin[i], slow_turn, 1.0 / count)) } else { (now[i], now_spin[i]) }
+                asking
             };
-            let slowed = spread(threads, awake, 256, slowing);
-            for (i, ((x, q, ..), slow)) in gathered.into_iter().zip(slowed).enumerate() {
-                (v[i], spin[i]) = slow;
-                (at.x[i], at.q[i]) = (x, q);
+            for (i, asking) in spread(threads, awake, 256, slowing).iter().enumerate() {
+                let (along, turning) = asking.moved();
+                (v[i], spin[i]) = (add(v[i], along, 1.0), add(spin[i], turning, 1.0));
             }
             at.frames(&easy);
         }

@@ -123,9 +123,8 @@ A particle may read farther than its neighbours, within a bound;
 as it is, it reads only them.
 Its iterations are Jacobi's, not Gauss–Seidel's, and gathered:
 each awake particle reads its neighbours' places and turns as they were,
-works out its own correction, along and turning,
-from each of its bonds and contacts,
-in an order of its own, and takes their mean.
+works out what each of its bonds and contacts asks of it, along and turning,
+in an order of its own, and sums them.
 What moves a particle is its neighbours alone;
 particles are moved on threads,
 the same bit for bit on any number of them.
@@ -154,7 +153,8 @@ A particle bonded to none is of no group, and settles its own:
 moved by a group of one, loose ground was thrown out of what it was pressed into.
 One bonded only to what sleeps is a group of its own,
 also where no two awake are bonded:
-its own mean is too slow for many bonds (what was found, cost).
+taking the mean of its asks, it was too slow for many bonds (what was found, cost);
+whether it still is, sharing them as they lie, was not tried.
 A bond is to a group what it is to its particles:
 three points of each held together,
 strained as far (`strain` in `src/sim.rs`),
@@ -177,17 +177,40 @@ Groups hold a point pressed, if friction is enough to hold it;
 else they push it against its sliding
 by as much as they push it out, times friction,
 which a linear system does know.
-**Of what the points it meets others at ask of it, a particle takes the mean**,
-over those pressed:
-to be pushed out and held from sliding;
-and again, to give back the speed it was given.
-Apart from its bonds':
-over bonds too, a contact is as weak as they are many,
-and a tree sank into the ground it fell on
-by as much as its particles have bonds,
-softer to its particles than to the groups they are of.
-One mean over all, each weighed by how much it asks,
-nearly does (what was found).
+**A particle takes as much of all asked of it as closes what is asked most**,
+at once: of the sum of its asks, bonds' and contacts' alike,
+one over the most its asks move it together,
+the largest eigenvalue of how they lie in its six ways of moving
+(`Asking` and `most` in `src/sim.rs`).
+Asks all one way are shared among themselves, as a mean would;
+asks square to each other are each taken whole, nearly:
+the most is bounded from above, three such by 3^(1/8), so 0.87 of each.
+So it never moves past what closes it, any way,
+which one iteration a substep does not bear (what was found, a tree felled);
+and asked anything, it takes no more than all of one ask.
+The speed a contact gave is taken back by the same rule, asked of speeds.
+It took the mean of its bonds' asks, 1.5 times,
+and apart from them, the mean of its contacts', and of the speeds they gave:
+a light particle bonded one way overshot by half each substep, and flew.
+A particle's share is its own: an ask between two whose shares differ
+moves them unlike, and makes momentum (to do).
+
+**Matter is resolved, or only stiff.**
+A bond gives by its compliance over the substep squared, as XPBD has it,
+and a particle by its mass: where the first is the less,
+the bond is stiffer than a substep can follow.
+That is where sound in the matter crosses more than about a particle a substep,
+√3 times its size over the substep (what was found, too stiff to resolve):
+260 m/s for particles 0.25 m wide at 600 substeps a second, 520 for 0.5 m.
+Matter well under it is resolved: how far it gives and how fast it sways
+near its own, whatever the substep and the level.
+Wood (3800 m/s), stone (3000) and leaves (365) are not: they are only stiff.
+They hold their shape as well as the substep lets them:
+how far they give is the substep's, a quarter as far at twice as many,
+and coarse they give less than fine;
+what sways in them sways at the substep's pace.
+Their weight is carried; but what a bond is read to carry
+is what the substep leaves it, not its load (what was found, what a bond carries).
 
 **Matter is born asleep, as generated,** in equilibrium.
 Only what is struck wakes:
@@ -205,6 +228,10 @@ if both say so, they are of one piece of matter, and wake together.
 Whether they hold is judged as they were generated:
 judged as they are, leaves hanging from their clumps slept on
 as their tree woke again, fixed, and held it up once cut.
+Bonded, they hold however they lie now: the bond says they still hold.
+Judged too by whether they lay as generated, within 6 cm,
+a crown sagged off its trunk slept on as its trunk woke again,
+and hung the tree cut through from three leaves (what was found, a tree felled).
 Roots hold to the ground, and the ground to nothing:
 a tree is anchored, and wakes alone,
 and a river of water, holding to nothing, wakes where struck.
@@ -555,6 +582,199 @@ Each particle its box, the three faces towards the eye, each shaded flat
 
 ## What was found
 
+### A tree felled in the window
+
+The owner felled a tree in the valley by hand, and it hung.
+Its log's chops are replayed as a test, each in its frame
+(`the_tree_felled_in_the_window`, left out of the tests run: it takes minutes).
+No bond broke by what it carries.
+
+- **What went fast was a leaf, 0.47 kg, a site wide**,
+  bonded one way to clumps of leaves 20 to 80 kg and a metre wide,
+  turning at hundreds of radians a second: 90 to 200 m/s, as the log says.
+  A bond's points are round the middle of the rod between two particles,
+  so the leaf's were half a metre out from it, on a lever:
+  each of its asks turned it, all of them the same way,
+  and it took nearly all of each, its clumps hardly moving.
+- **Why: one iteration a substep bears no more than 4/3 of what closes a gap.**
+  The speed is the move over the substep, so an overshoot is carried on:
+  a point taken whole, `ω` times, leaves `(1 − ω)` of its gap and speed,
+  and grows unless `ω < 4/3`.
+  A particle took its bonds' mean 1.5 times;
+  asks all one way, taken whole, grew by 37% a substep.
+  In a lattice the mean is over asks every way, so it did not show.
+  Taken once, nothing went fast, and the tree, cut, leaned and bounced on its hinge,
+  a metre up and down for 15 s; 1.25 and 1.3 tipped it too, and it did not sleep.
+  How stiff a cut trunk is was the 1.5's: a number, not a law.
+- **Mended by taking the mean away** (the model, a particle takes as much):
+  all asked of a particle is shared by how its asks lie,
+  bonds' and contacts' as one; nothing is chosen, no 1.5 and no mean.
+  Taking the bonds' share so but the contacts' mean apart,
+  a bond and a contact one way took two gaps for one,
+  and the bridge as its finest particles never slept.
+- **The piece of a post thrown 247 m** was not seen again:
+  the largest post by need now lies within 25 m, before the mend as after.
+  But before, its energy rose to 17.3 MJ from the 15.5 its fall began with;
+  now it never rises. The same overshoot, likely: not shown.
+- **What it came to rest on at the log's end: three of its own leaves, asleep.**
+  157 of it awake, its foot slid off the stump to 0.8 m up,
+  bonded to nothing asleep but three leaves of its crown 7.6 m up,
+  and touching nothing asleep.
+  The crown had sagged off the trunk while all slept standing,
+  more than the 6 cm within which two were judged to lie as generated,
+  so waking the trunk again did not wake it: fixed, it hung the tree.
+  Mended: bonded, two hold however they lie (the model).
+  With that alone, the 1.5 as it was, the tree fell before the last chop, and lay.
+- **Replayed with both mended, the tree falls and lies, and sleeps.**
+  It falls after the eighth chop of twelve, not the last, as it did
+  with the mean taken once, 1.25 or 1.3 times: it stood on that cut by the 1.5.
+  By the numbers it should stand (below); but its cut gives
+  as the substep lets it, not as wood would: it leans, topples, and breaks there.
+  Nothing of it goes faster than 29 m/s, striking the ground;
+  it sleeps at 67 s, its centre of mass 3.0 m lower than it stood.
+  The later chops strike other matter than the log's, or nothing.
+  Its crown woke the river it fell across, which flows on (below).
+  Replayed by the window's way, `--replay`, it fell into it,
+  and 4 s later 2800 of the river's water and 490 of its bed were awake.
+- **The river runs away, struck, before the mend as after.**
+  Water holds to nothing and slides with no friction,
+  faster down its bed, and wakes what it strikes.
+  2 m of it struck down at 3 m/s: 1700 awake a second later, 20 000 ten later;
+  before the mend, by then a town's houses, some at 225 m/s;
+  after it, none faster than 26. Water is not now.
+- **Cut not through, it stands, and by the numbers it should.**
+  Each time its wood slept standing, replayed before the mend,
+  so much wood was left across the cut, at its least, of 1.20 m² uncut,
+  and so hard it was asked by what stands over it, worked out by hand:
+  its weight, 48 kN, over that wood,
+  and its centre of mass off that wood's middle, over how the wood bears bending.
+
+  | slept at | wood left across | asked of what it bears |
+  |---|---|---|
+  | 29.0 s | 0.65 m², 10 sites | 0.014 |
+  | 31.0 s | 0.39 m², 6 sites | 0.027 |
+  | 43.1 s | 0.46 m², 7 sites | 0.033 |
+
+  What the solver read the bonds there to carry, asleep, was nothing:
+  matter asleep is fixed, and its bonds at rest.
+  A third of the trunk left bears thirty times what stands on it;
+  wood would have to be thirty times weaker for it to give, 1.3 MPa for 40.
+  Real trees stand so too, till most is cut and they are pushed or wedged.
+  A suggestion: a chop takes more, a few sites and not one or two,
+  so that a dozen chops go through a trunk, not a dozen into it;
+  and wood keeps its strength. The owner's to decide.
+
+### Matter too stiff to resolve
+
+A beam held at one end, 2 m out of a wall it is bonded to, 1 m square:
+how far its tip sags and how long one swing takes,
+as particles 0.5 m wide and 0.25,
+in wood and in matter as heavy and soft enough to be resolved,
+sound in it at 50 m/s
+(`a_beam_held_at_one_end_sags_and_swings`, left out of the tests run;
+it checks the soft beam about as far coarse as fine, and wood's sag the substep's).
+By hand, as a slender beam: wood sags 0.016 mm and swings in 6.6 ms;
+the soft beam sags 94 mm and swings in 0.50 s.
+
+| | substeps a step | wood, 0.5 m | wood, 0.25 m | soft, 0.5 m | soft, 0.25 m |
+|---|---|---|---|---|---|
+| sags | 5 | 2.84 mm | 11.80 | 36.6 | 47.0 |
+| | 10 | 0.72 | 2.96 | 33.5 | 35.3 |
+| | 20 | 0.19 | 0.76 | 32.6 | 31.0 |
+| swings in | 5 | 0.096 s | 0.196 | 0.348 | 0.369 |
+| | 10 | 0.059 | 0.104 | 0.333 | 0.331 |
+| | 20 | 0.054 | 0.056 | 0.331 | 0.315 |
+
+- **The reading holds.**
+  Wood sags as the substep squared, a quarter at twice as many,
+  and swings as fast as the substep and the step's sampling let it be seen:
+  how far it gives and how it sways are the substep's.
+  Soft matter nears its own: coarse and fine within 5% at 20 substeps.
+  Not all of it: fine, it sags 12% less at 20 than at 10, and 1.5 times as far at 5;
+  so the limit is not all that is the substep's (iterations, likely).
+  Taking the mean 1.5 times, the same within 9%:
+  it is the substep's, not the share's.
+- **Matter is stiffer coarse than fine**, by the size squared:
+  wood as 0.5 m particles sags a fourth of what it does as 0.25 m.
+  A bond's compliance over the substep squared, against a particle's give,
+  is 3 (size / (sound × substep))²: the limit is √3 sizes a substep (the model).
+- **Soft matter is three times as stiff bent as its material says**:
+  32 mm for the 94 a slender beam would sag.
+  The beam is as deep as half its length, and a lattice is bonded across edges too.
+  Not looked into.
+- **What a bond is read to carry is not its load**
+  (what was found, what a bond carries).
+  An ask is what closes its gap, over the substep squared:
+  what the particles' own iteration does, after the groups have moved them.
+  A post's bonds through a level carry 0.56 to 0.80 of what stands over them;
+  without groups, 10 to 12 times it; the mean taken once, 0.30.
+  Its limit on how hard is judged on that.
+- **A suggestion, not built:
+  what is to sway where it is seen, softer than the limit.**
+  Leaves at 4 MPa are not resolved as fine particles (365 m/s for 260);
+  at 1 MPa (183 m/s) they would be, and sway at their own pace.
+  A branch of wood would have to be 200 times softer than wood,
+  and a site thick, 3 m long, it would sag decimetres:
+  a material of its own, chosen for play, if branches come.
+
+### What the solver may see
+
+The solver may read farther than a particle's neighbours, within a bound.
+Of the three things that might buy, one was tried, as the mend above:
+a particle settling all asked of it at once.
+
+- **As the vertex block descent does it, it fails here.**
+  A particle solving its own six ways of moving exactly, its neighbours held,
+  is what Chen and others' method does, and it is exact for one particle.
+  But moved Jacobi's way, all at once, two neighbours each close the whole gap:
+  on paper, a lattice of wood bonded across faces and edges,
+  alternating along an axis, is taken to −5/7 of where it was each substep,
+  past the −1/3 that is borne.
+  It needs its particles coloured, no two that share an ask moved at once:
+  Gauss and Seidel's. From addresses alone, a lattice's parity colours
+  matter of one size, unturned, in eight; matter of many sizes, moved, it does not.
+  Not tried.
+- **What was built takes from it how the asks lie, not the solve**:
+  one share of their sum, the most they move it together (the model).
+  Exact for asks one way and for asks square; for two neighbours alike, each half.
+  It costs a 6×6 matrix a particle a substep, squared three times.
+
+  | | the mean, 1.5 times | one share |
+  |---|---|---|
+  | a house woken, its floor sags, finest | 5.0 cm | 3.2 |
+  | the bridge woken, its deck sags, finest | 8.2 cm | 5.7 |
+  | a post's bonds carry, of what stands over them | 0.56 to 0.80 | 0.56 to 0.63 |
+  | a house pushed, by need, awake at most | 3612 | 903 |
+  | and after 6 s | 2886 awake, 330 nodes broken | asleep at 3.1 s, none broken |
+  | a forest tree felled, a step on one thread | 13 ms, 283 awake | 15, 326 |
+  | the block, sliding, to its finest | 0.786 m | 0.803 |
+  | toppled, where its middle lies, to its finest | 1.961 m | 1.995 |
+
+- **What it mends**: what went fast; the house pushed by need, the first to mend;
+  floors sag a third less.
+- **What it deletes**: `RELAX`, the mean of a particle's bonds' asks,
+  the mean of its contacts' apart from it, the mean of the speeds they gave
+  and the function that weighed them (`give`), and the model's
+  "apart from its bonds'"
+  and "over bonds too, a contact is as weak as they are many".
+  Not the splitting of the heavier down to the lighter:
+  a heavy particle on a light one on the ground asks the light one alone to move,
+  and it is still pressed through, a share or a mean.
+- **What it costs**: friction is shared with the bonds' asks the same way,
+  and the block of many slides 5.0% far for 2.7.
+- **Taken alike by both ends, the lesser of their shares, it was not kept.**
+  Momentum is then kept by every ask, and the block slides 3.0% far;
+  but the tree felled in the window, fallen, swung half a metre up and down
+  for 40 s and never slept, as a fallen tree of two particles did
+  when each ask was weighed alike by both its ends (what was found, one relation).
+  Why was not found.
+- **Reading up the tree, and contacts settled a few particles deep**: not tried.
+- **Recommendation**: keep the one share; it is built.
+  A block solve would need colouring, which the one share does not,
+  and what is left is not the solver's but the substep's:
+  wood is stiffer than any substep here can follow (above).
+  Contacts a few deep are what would let the heavier go unsplit.
+
 ### A block, against answers worked out by hand
 
 Does a thing moved coarsely move as its parts would? And do they, as they should?
@@ -566,13 +786,18 @@ a hundred or so, set moving four ways, each with an answer by hand
 |---|---|---|---|
 | thrown up at 5 m/s, how high it goes | 1.274 m | 1.252 | 1.252 |
 | and when it is down again | 1.019 s | 1.017 | 1.017 |
-| thrown up turning at 2 rad/s, how far it has turned in 0.5 s | 1.000 rad | 0.989 | 0.977 |
-| sliding at 3 m/s, how far it goes | 0.765 m | 0.748 | 0.786 |
+| thrown up turning at 2 rad/s, how far it has turned in 0.5 s | 1.000 rad | 0.989 | 0.978 |
+| sliding at 3 m/s, how far it goes | 0.765 m | 0.749 | 0.803 |
 | toppled over an edge at 1 rad/s, when it lies | 1.176 s | 1.183 | 1.183 |
-| and where its middle lies | 1.875 m | 1.906 | 1.961 |
+| and where its middle lies | 1.875 m | 1.920 | 1.995 |
 
 - **One particle moves as it should**, within 3%.
-- **Many particles do too**, but that toppled, it lies 4.6% far.
+- **Many particles do too**, but they slide 5.0% far,
+  and toppled lie 6.4% far: neither is checked of them.
+  Taking the mean of their asks 1.5 times, 0.786 m and 1.961 (2.7% and 4.6%):
+  a particle's friction is shared now with its bonds' asks the same way
+  (the model, a particle takes as much), as a contact's was with its bonds'
+  when all it was asked was one mean (what was found, one relation).
   (Held by a point and a turn, and by long bonds:
   0.981 rad, 0.759 m, 1.959 m; the rest the same.
   Held by three points, 0.785 m and 1.950,
@@ -585,6 +810,7 @@ a hundred or so, set moving four ways, each with an answer by hand
   Friction where the push is (the model), many slide as one does.
 - **Started a hair apart, a ten-thousandth faster or slower,
   eleven times, each answer stays within a hundredth of itself.**
+  Not checked again since the mean went.
 - The air held a particle back by how wide it is for how heavy,
   and width does not add up:
   thrown up, the block lost 0.7% of its height as one particle
@@ -689,7 +915,8 @@ flew apart as it struck the ground:
 - Not mended: bonded, two are pressed up to 4 cm into each other
   by what strikes them, and meet that deep once their bond breaks.
   A contact is stiffer than the bond it follows:
-  the fault of two means for one particle (to do).
+  the fault of two means for one particle.
+  One share since (what was found, a tree felled): not measured again.
 
 ### Three points, across faces and edges
 
@@ -747,7 +974,9 @@ a bond broke where a point was pulled too far apart, 2% for stone.
   A post's bonds through a level, summed, carry 0.56 to 0.80
   of what stands over it, at 5, 10 and 20 substeps a step
   (`a_posts_bonds_carry_what_stands_on_them`).
-  Why not all of it was not found.
+  Why not all of it was found since: an ask is what the particles' own iteration
+  closes, after the groups have moved them, not the load
+  (what was found, too stiff to resolve).
 - **Kept: a bond's limit is on how hard**, as friction's, and `close` keeps it.
   Strengths are in pascals: stone's and wood's the world's, about.
   Leaves' is not: a crown held to a trunk by one bond
@@ -871,7 +1100,9 @@ and before a particle alone was a group: not measured again.
   By need it wakes as 785, and is 1980 after 2 s and growing,
   295 nodes of it broken for 61: its walls, boxes mostly empty,
   are split where they meet, and its coarse bonds part where fine ones held.
-  On four threads its 30 s were not done in ten minutes. Not mended.
+  On four threads its 30 s were not done in ten minutes.
+  Mended since, by taking the mean away: asleep in 3.1 s, none of it broken
+  (what was found, what the solver may see).
 - **A post woken as one particle fell a step unheld**,
   once a bond broke by what it carries: it holds to the ground by 92 bonds,
   each asked a 276th of the mean, and no group was made where none join.
@@ -892,6 +1123,7 @@ and before a particle alone was a group: not measured again.
   as the rules stood before the last (below); not measured again.
 - **One piece of the largest post lies 247 m off**, split by need;
   37 m to its finest. Thrown; why was not found.
+  Not seen since (what was found, a tree felled).
 
 What was tried for the rule, and left:
 
@@ -1081,13 +1313,25 @@ Not tried again since: some may no longer hold.
 
 ## To do
 
-- **One mean over all that is asked of a particle** nearly does
-  (what was found, three points): matter is softer by it.
-- **Floors sag by centimetres**:
+- **Floors sag by centimetres**, 3.2 and the bridge's deck 5.7:
   a bond is to a group as stiff as an iteration takes it to be, by rule,
   and no stiffer without holding matter from turning
   (what was found, three points).
   A group that turned as it moved, not along a line, might bear a bond as it is.
+- **Wood and stone are too stiff to resolve** (what was found):
+  how far they give and how they sway are the substep's,
+  a cut trunk gives as the substep lets it and topples where it should stand,
+  and what a bond is read to carry, which its limit is judged on, is not its load.
+  The load could be read from what holds a particle up, not from its gap.
+- **Friction is shared with bonds' asks**: the block of many slides 5.0% far.
+- **A particle's share is its own**: an ask between two whose shares differ
+  moves them unlike, and makes momentum. Shared alike, a fallen tree swung on
+  (what was found, what the solver may see).
+- **Water woken flows for ever**: it holds to nothing and slides with no friction,
+  faster down a river bed, waking what it strikes: struck, a river runs away
+  (what was found, a tree felled). Not now; but a felled tree finds it.
+- **A particle bonded only to what sleeps is a group of its own** (the model):
+  its own mean was too slow for many bonds. Its share may not be; not tried.
 - **Leaves held at a corner alone hang in the air**, asleep, as their tree falls:
   what holds together must be generated connected.
 - **A particle is of one material**: one of several burns as its heaviest does,
@@ -1107,8 +1351,6 @@ Not tried again since: some may no longer hold.
   a crown falling is its box, till it meets the ground.
   What is seen and what moves are one cut still;
   a particle could be drawn as its parts.
-- **A house pushed is worse split by need** (what was found, cost):
-  it grows finer and breaks where to its finest it settles. The first to mend.
 - **The measure of need is written twice**, for splitting and for merging
   (`met` and `asked_finer` in `src/sim.rs`); as one function a tree took
   twelve times as long (what was found, cost).
@@ -1125,7 +1367,7 @@ Not tried again since: some may no longer hold.
 - **The eye merges what need split, asleep**, a second after:
   a box mostly empty, far off, with matter awake on it,
   is split and merged for as long.
-- **The house's and the bridge's tests allow 6 and 9 cm of sag**, for 3:
+- **The house's and the bridge's tests allow 4 and 7 cm of sag**, for 3:
   to be taken back when floors no longer sag.
 - **Sleep, groups and merging are one idea, thrice**:
   parts that keep to each other behave as one.
@@ -1175,6 +1417,9 @@ to be run alone:
 ```bash
 cargo test --release a_step_costs -- --ignored --nocapture
 ```
+
+So are the tree felled in the window, replayed (`the_tree_felled`),
+and the beam held at one end (`a_beam_held`), a few minutes each.
 
 What happens is told on stderr, by the world's clock, as the panel shows it,
 to match a recording of the window:

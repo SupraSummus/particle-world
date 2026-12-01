@@ -148,7 +148,7 @@ impl Groups {
             // Pairs already together stay so above.
             bonded.retain(|&(i, j)| of[i] != of[j]);
             // A level that joins none adds nothing: but the first, where each is its own group, settles
-            // what one holds by many bonds, which its own mean is too slow for.
+            // what one holds by many bonds, which its own iteration was too slow for.
             if groups as usize == count && !(levels.is_empty() && level == crate::ROOT) {
                 continue;
             }
