@@ -681,6 +681,29 @@ a bond broke where a point was pulled too far apart, 2% for stone.
   The bond asked the hardest carries 0.14 of what it bears, and cut, 0.19,
   both in the roof: a slab of tile as strong as the walls.
 
+### A slot cut through a house's front
+
+Cut in the window and replayed from its log:
+a slot a site high through a house's front, at a metre, 5 m of its 7,
+left the front on its corners, a metre wide each. It stands.
+
+- **By the numbers it should.** The bond asked the hardest
+  carries 0.26 of what it bears, crushed, at a corner's foot;
+  pulled, 0.07, as before the cut.
+- **Its roof holds it up**: a slab bonded to the walls.
+  Bonded to none, the front was pulled 0.21 of what it bears, over a corner;
+  but the roof was not woken with the walls,
+  and hung over them asleep, weighing on nothing.
+  A chimney stands on the roof alone: let loose, it fell in.
+- **Built stone as weak pulled as mortar**, 0.3 MPa, and 10 crushed:
+  the front stood still, hung from the roof,
+  and the bridge, woken, cracked in 82 places settling on its banks,
+  the church in 7. Not kept: what is generated is to be in equilibrium.
+  A point was borne as crushed if pressed at all,
+  and sheared, bore 33 times what it did a hair from pressed;
+  what presses it along its bond borne as crushed, and all else as pulled,
+  is continuous.
+
 ### Heat
 
 A second quantity, to see what "one relation between neighbours" bears
@@ -853,10 +876,13 @@ Not tried again since: some may no longer hold.
 - **Boxes born overlapping**, coarse and turned: the rule is of them unturned.
 - **Bonds give back all they take**, so a coarse tree bounces
   where a fine one's leaves give.
-- **A house's wall cut away under its roof stands**
-  (what was found, what a bond carries):
-  its roof is one slab, and tiles lie loose on timber.
+- **A roof holds its walls up**: it is one slab, bonded to them
+  (what was found, a slot cut through).
+  Lying on them, it would not wake with them:
+  what lies on what wakes could wake with it.
 - **Stone is as strong crushed as pulled**, and leaves nearly as strong as stone.
+  As weak pulled as mortar, the bridge cracks woken
+  (what was found, a slot cut through).
 - **Whether matter is as strong coarse as fine** was not measured.
 - **Groups know no limit of a bond's**: they ask of it however hard,
   for the step it breaks in.
@@ -882,6 +908,20 @@ what a step costs is printed by the felled tree's, to be run alone:
 
 ```bash
 cargo test --release a_tree_falls_the_same -- --nocapture
+```
+
+What happens is told on stderr, by the world's clock, as the panel shows it,
+to match a recording of the window:
+each second, what a step costs and how much is awake;
+bonds as they break;
+each chop, push and kindling, what it struck, from where and which way, to the bit.
+Headless, `--replay` strikes so again, each in its frame,
+and a house cut in the window was cut again as its log says, line for line;
+what the walker walked into is not replayed.
+
+```bash
+cargo run --release 2>&1 | tee run.log
+cargo run --release -- --replay run.log --seconds 12 --shot out.png
 ```
 
 For changes to drawing, look at the result,

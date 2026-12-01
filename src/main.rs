@@ -2,12 +2,14 @@
 //! forest, split around the eye, drawn as boxes; trees and houses to
 //! chop and push over. In a window like parallax-world's (window.rs, its panel
 //! lists the keys), or headless (`--shot`): a picture after `--seconds`,
-//! a tree felled before if `--fell`.
+//! a tree felled before if `--fell`, or what a window's log tells of
+//! struck again if `--replay`. What happens is told on stderr, by the
+//! world's clock (README.md, "Working on it").
 
 use std::time::Instant;
 
 use clap::Parser;
-use particles::{FINEST, World, fixed, forest, metres, moved, valley};
+use particles::{FINEST, Pos, REACH, World, fixed, forest, metres, moved, valley};
 
 mod png;
 mod render;
@@ -44,6 +46,9 @@ struct Args {
     /** Headless: this many shots over the seconds, numbered. */
     #[arg(long, default_value_t = 1)]
     shots: usize,
+    /** Headless: strike as a window's log says, each in its frame, seen as it was struck. */
+    #[arg(long)]
+    replay: Option<String>,
 }
 
 const DT: f32 = 1.0 / 60.0;
@@ -77,6 +82,44 @@ struct Game {
     stats: Stats,
     /** What the stats said last. */
     told: String,
+    /** Steps the world has gone, a DT each: its clock. */
+    frame: usize,
+}
+
+/** What the walker does to what it looks at. */
+#[derive(Clone, Copy, Debug)]
+enum Strike {
+    Chop,
+    Push,
+    Kindle,
+}
+
+/** A place, to the centimetre. */
+fn at([x, y, z]: [f64; 3]) -> String {
+    format!("{x:.2} {y:.2} {z:.2}")
+}
+
+/** The strikes a log tells of (Game::strike): in which frame, how, from where in metres, and which way. */
+fn strikes(log: &str) -> Vec<(usize, Strike, [f64; 3], [f32; 3])> {
+    let numbers = |s: &str| s.split(", ").map(|n| n.parse().ok()).collect::<Option<Vec<f64>>>();
+    let strike = |line: &str| {
+        let (when, told) = line.split_once(" s: ")?;
+        let how = [Strike::Chop, Strike::Push, Strike::Kindle].into_iter().find(|h| told.starts_with(&format!("{h:?} struck")))?;
+        let (from, along) = told.rsplit_once("; from [")?.1.strip_suffix(']')?.split_once("] along [")?;
+        let (from, along) = (numbers(from)?, numbers(along)?);
+        let frame = (when.parse::<f32>().ok()? / DT).round() as usize;
+        Some((frame, how, [from[0], from[1], from[2]], [0, 1, 2].map(|i| along[i] as f32)))
+    };
+    log.lines().filter_map(strike).collect()
+}
+
+/** How many of each, the most first: "3 Stone, 1 Tile". */
+fn tally(names: impl Iterator<Item = String>) -> String {
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    names.for_each(|n| *counts.entry(n).or_default() += 1);
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    counts.iter().map(|(name, n)| format!("{n} {name}")).collect::<Vec<_>>().join(", ")
 }
 
 #[derive(Default)]
@@ -117,6 +160,7 @@ impl Game {
             refined: None,
             stats: Stats::default(),
             told: String::new(),
+            frame: 0,
         };
         let start = Instant::now();
         while game.world.refine(game.eye_metres(), usize::MAX) > 0 {}
@@ -155,7 +199,9 @@ impl Game {
             p.vel[1] = 5.0;
         }
         let start = Instant::now();
-        self.world.step(DT, SUBSTEPS);
+        let broken = self.world.step(DT, SUBSTEPS);
+        self.frame += 1;
+        self.tell_broken(&broken);
         self.world.wake_struck();
         self.world.warm(DT);
         let stepped = Instant::now();
@@ -170,30 +216,97 @@ impl Game {
         self.stats.refine += stepped.elapsed().as_secs_f64();
     }
 
-    /** The stats over the last second, once it is over. */
-    fn report(&mut self) -> Option<&str> {
+    /** The world's clock, as the log and the panel say it. */
+    fn when(&self) -> String {
+        format!("{:.2} s", self.frame as f32 * DT)
+    }
+
+    /** The stats over the last second, once it is over: told, and to the log. */
+    fn report(&mut self) {
         self.stats.frames += 1;
         let since = *self.stats.since.get_or_insert_with(Instant::now);
         let seconds = since.elapsed().as_secs_f64();
         if seconds < 1.0 {
-            return None;
+            return;
         }
         let n = self.stats.frames as f64;
         let per = |t: f64| t / n * 1000.0;
         let s = &self.stats;
+        let world = &self.world;
+        let fastest = world.awake.iter().filter(|&&a| a != world.player).map(|&a| world.particle(a).speed()).fold(0.0, f32::max);
         self.told = format!(
-            "{:.0} fps, step {:.1} ms, detail {:.1} ms, draw {:.1} ms; {} particles, {} awake, {} bonds{}",
+            "{:.0} fps, step {:.1} ms, detail {:.1} ms, draw {:.1} ms; {} particles, {} awake, the fastest at {:.1} m/s, {} bonds{}",
             n / seconds,
             per(s.step),
             per(s.refine),
             per(s.draw),
-            self.world.count(),
-            self.world.awake.len() - 1,
-            self.world.bond_count(),
-            if self.world.flying { ", flying" } else { "" },
+            world.count(),
+            world.awake.len() - 1,
+            fastest,
+            world.bond_count(),
+            if world.flying { ", flying" } else { "" },
         );
+        eprintln!("{}: {}", self.when(), self.told);
         self.stats = Stats { since: Some(Instant::now()), ..Stats::default() };
-        Some(&self.told)
+    }
+
+    /** Tells the log of the bonds that broke in a step, by their ends: between what, and where. */
+    fn tell_broken(&self, broken: &[[u32; 2]]) {
+        if broken.is_empty() {
+            return;
+        }
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for ends in broken {
+            let [a, b] = ends.map(|p| metres(self.world.particle(p).pos));
+            for i in 0..3 {
+                (lo[i], hi[i]) = (lo[i].min((a[i] + b[i]) / 2.0), hi[i].max((a[i] + b[i]) / 2.0));
+            }
+        }
+        let pair = |ends: &[u32; 2]| {
+            let mut names = ends.map(|p| format!("{:?}", self.world.particle(p).material));
+            names.sort();
+            names.join("-")
+        };
+        let between = tally(broken.iter().map(pair));
+        eprintln!("{}: {} bonds broke, {between}; between {} and {}", self.when(), broken.len(), at(lo), at(hi));
+    }
+
+    /**
+     * Strikes what is seen from `eye` along `ray`, as `how` says, and tells
+     * the log what it struck, what came of it, and from where and which
+     * way, to the bit: to strike so again (`--replay`).
+     */
+    fn strike(&mut self, how: Strike, eye: Pos, ray: [f32; 3]) {
+        let world = &self.world;
+        let struck = world.ray(eye, ray, REACH).map_or("nothing".to_string(), |(p, far)| {
+            let q = world.particle(p);
+            let [x, y, z] = q.half.map(|h| 2.0 * h);
+            let coarse = world.nodes.get(q.node as usize).is_some_and(|n| n.piece.divisible());
+            format!(
+                "{:?} {x:.2}x{y:.2}x{z:.2} m, {:.1} kg, {}, {} {} deep, at {}, {far:.1} m off",
+                q.material,
+                q.mass,
+                if q.awake { "awake" } else { "asleep" },
+                if coarse { "coarse" } else { "finest" },
+                world.depth(q.node),
+                at(metres(q.pos)),
+            )
+        });
+        let came = match how {
+            Strike::Chop => {
+                let took = self.world.chop(eye, ray);
+                let kg: f32 = took.iter().map(|t| t.1).sum();
+                format!("took {} ({kg:.1} kg)", tally(took.iter().map(|t| format!("{:?}", t.0))))
+            }
+            Strike::Push => format!("pushed: {}", self.world.push(eye, ray, 4.0)),
+            Strike::Kindle => format!("burns: {}", self.world.light(eye, ray)),
+        };
+        eprintln!(
+            "{}: {how:?} struck {struck}; {came}; {} awake; from {:?} along {ray:?}",
+            self.when(),
+            self.world.awake.len() - 1,
+            metres(eye)
+        );
     }
 
     /**
@@ -216,7 +329,7 @@ impl Game {
                 let mut s = -tree.trunk as f32;
                 while s <= tree.trunk as f32 {
                     let from = moved(fixed(stand), [side[0] * s, h, side[2] * s]);
-                    chops += self.world.chop(from, dir) as usize;
+                    chops += usize::from(!self.world.chop(from, dir).is_empty());
                     s += FINEST as f32 / 2.0;
                 }
             }
@@ -259,17 +372,25 @@ fn headless(args: &Args, path: &str) {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
+    let log = args.replay.as_ref().map(|path| std::fs::read_to_string(path).expect("the log"));
+    let strikes = strikes(log.as_deref().unwrap_or_default());
     let frames = (args.seconds / DT).round() as usize;
     let shots = args.shots.max(1);
     let mut frame = 0;
     for shot in 0..shots {
         let until = if shots == 1 { frames } else { frames * shot / (shots - 1) };
         while frame < until {
+            for &(_, how, eye, ray) in strikes.iter().filter(|s| s.0 == frame) {
+                while game.world.refine(eye, usize::MAX) > 0 {}
+                game.strike(how, fixed(eye), ray);
+                // Seen as it was struck, if from nowhere else.
+                if args.camera.is_none() {
+                    (game.camera, game.yaw, game.pitch) = (Some(eye), ray[0].atan2(ray[2]).to_degrees(), ray[1].asin().to_degrees());
+                }
+            }
             game.update([0.0; 3]);
             frame += 1;
-            if let Some(line) = game.report() {
-                eprintln!("{line}");
-            }
+            game.report();
         }
         renderer.draw(&device, &queue, &texture, [0, 0, pixels[0], pixels[1]], &game.world, &game.eye());
         let row = (pixels[0] * 4).div_ceil(256) * 256;

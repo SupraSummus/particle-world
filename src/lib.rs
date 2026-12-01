@@ -21,6 +21,7 @@ mod heat;
 mod lod;
 pub mod noise;
 mod sim;
+pub use sim::REACH;
 #[cfg(test)]
 mod tests;
 pub mod thing;

@@ -11,8 +11,8 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use crate::Game;
 use crate::render::Renderer;
+use crate::{Game, Strike};
 
 /** Degrees the view turns a point dragged, as parallax-world's. */
 const DRAG: f32 = 0.2;
@@ -82,7 +82,7 @@ fn ui(game: &mut Game, ui: &mut egui::Ui) -> egui::Rect {
             );
         });
         let [x, y, z] = game.eye_metres();
-        ui.label(format!("eye {x:.1} {y:.1} {z:.1} m  yaw {:.0}  pitch {:.0}", game.yaw, game.pitch));
+        ui.label(format!("{}  eye {x:.1} {y:.1} {z:.1} m  yaw {:.0}  pitch {:.0}", game.when(), game.yaw, game.pitch));
         ui.label("WASD, Space/Shift, arrows or drag\nWalking: Space jumps\nClick chops, right click pushes, middle click kindles");
     });
     egui::CentralPanel::default()
@@ -103,15 +103,16 @@ fn ui(game: &mut Game, ui: &mut egui::Ui) -> egui::Rect {
             game.world.flying ^= toggle;
             // A click strikes what is under the pointer.
             if let Some(p) = response.interact_pointer_pos() {
-                let eye = game.eye();
                 let at = (p - rect.min) / rect.size();
+                let eye = game.eye();
                 let ray = eye.ray([at.x, at.y], rect.aspect_ratio());
-                if response.clicked() {
-                    game.world.chop(eye.at, ray);
-                } else if response.secondary_clicked() {
-                    game.world.push(eye.at, ray, 4.0);
-                } else if response.middle_clicked() {
-                    game.world.light(eye.at, ray);
+                let how = [
+                    (response.clicked(), Strike::Chop),
+                    (response.secondary_clicked(), Strike::Push),
+                    (response.middle_clicked(), Strike::Kindle),
+                ];
+                if let Some((_, how)) = how.into_iter().find(|h| h.0) {
+                    game.strike(how, eye.at, ray);
                 }
             }
             game.update(held);

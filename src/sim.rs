@@ -187,14 +187,6 @@ fn spread<T: Send>(threads: usize, n: usize, least: usize, each: impl Fn(usize) 
     })
 }
 
-/** What one step did, for a report. */
-#[derive(Default, Clone, Copy)]
-pub struct Stepped {
-    pub contacts: usize,
-    pub bonds: usize,
-    pub broken: usize,
-}
-
 impl World {
     /** Asleep particles whose boxes may come within `r` of `p` along each axis, of any class. */
     pub(crate) fn near(&self, p: Pos, r: f32, each: impl FnMut(u32)) {
@@ -265,8 +257,9 @@ impl World {
      * end sees it). Whether it broke is judged once, of where the step
      * leaves its ends: broken in a substep, the two were held by nothing
      * till contacts were found again, and sank into each other (README.md).
+     * The bonds that broke, by their ends.
      */
-    pub fn step(&mut self, dt: f32, substeps: usize) -> Stepped {
+    pub fn step(&mut self, dt: f32, substeps: usize) -> Vec<[u32; 2]> {
         let pairs = self.contacts(dt);
         // Local indices: the awake first, then the asleep they meet.
         let mut local: crate::Map<u32, u32> = crate::Map::default();
@@ -484,13 +477,13 @@ impl World {
                 (p.anchor, p.calm) = ((p.pos, p.turn), 0.0);
             }
         }
-        let bonds = edges.iter().flatten().filter(|e| e.bond != NONE).count();
-        let stepped = Stepped { contacts: pairs.len(), bonds, broken: gone.len() };
+        let ends = |&id: &u32| self.bonds[id as usize].as_ref().map(|b| [b.a, b.b]).expect("a bond");
+        let broken = gone.iter().map(ends).collect();
         for id in gone {
             self.sever(id);
         }
         self.drowse();
-        stepped
+        broken
     }
 
     /**
@@ -572,12 +565,12 @@ impl World {
      * matter within CHOP of where it strikes taken away, what it strikes
      * too; and what it strikes woken, with what holds to it: what holds it
      * up may no longer.
-     * Whether it struck.
+     * What it took, each its material and mass: nothing, if it struck nothing.
      */
-    pub fn chop(&mut self, eye: Pos, dir: [f32; 3]) -> bool {
-        let Some((p, t)) = self.ray(eye, dir, REACH) else { return false };
+    pub fn chop(&mut self, eye: Pos, dir: [f32; 3]) -> Vec<(Material, f32)> {
+        let Some((p, t)) = self.ray(eye, dir, REACH) else { return Vec::new() };
         if !self.whole(p) {
-            return false;
+            return Vec::new();
         }
         self.wake(p, u32::MAX);
         let at = moved(eye, dir.map(|d| d * t));
@@ -595,6 +588,7 @@ impl World {
         }
         taken.sort_unstable();
         taken.dedup();
+        let took = taken.iter().map(|&q| (self.particle(q).material, self.particle(q).mass)).collect();
         for q in taken {
             let node = self.particle(q).node;
             if node != NONE {
@@ -604,7 +598,7 @@ impl World {
             self.lost += self.particle(q).heat;
             self.remove(q);
         }
-        true
+        took
     }
 
     /** A push where the walker looks: what it strikes woken, and what is within a metre of where it strikes set moving along `dir`, by a blow. */
