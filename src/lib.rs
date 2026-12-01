@@ -639,10 +639,13 @@ impl World {
         [a.piece.holds(&a.matter, &b.matter), b.piece.holds(&b.matter, &a.matter)]
     }
 
-    /** Whether `p` and `q` hold together: as generated, if they lie so still. A leaf hanging from its clump is of its tree still. */
+    /**
+     * Whether `p` and `q` hold together, as generated. Bonded, they hold
+     * still, however they lie: a crown sagged off its trunk is of its tree.
+     */
     fn holding(&self, p: u32, q: u32) -> [bool; 2] {
         let (a, b) = (self.particle(p).node, self.particle(q).node);
-        if a == NONE || b == NONE || !self.together(p, q) { [false; 2] } else { self.holds(a, b) }
+        if a == NONE || b == NONE { [false; 2] } else { self.holds(a, b) }
     }
 
     /**
@@ -669,11 +672,11 @@ impl World {
         off(a, b, by).max(off(b, a, by.map(|x| -x)))
     }
 
-    /** Those never woken that hold to `p` or it to them, as generated. */
+    /** Those never woken that hold to `p` or it to them, as generated, and lie so still. */
     fn holders(&self, p: u32) -> Vec<u32> {
         let mut near = Vec::new();
         self.near(self.particle(p).pos, self.particle(p).reach() + 0.01, |q| near.push(q));
-        near.retain(|&q| q != p && !self.particle(q).woken && self.holding(p, q).contains(&true));
+        near.retain(|&q| q != p && !self.particle(q).woken && self.together(p, q) && self.holding(p, q).contains(&true));
         near
     }
 
