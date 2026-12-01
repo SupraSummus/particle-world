@@ -175,6 +175,22 @@ impl Pull {
 type M6 = [[f64; 6]; 6];
 
 /**
+ * A particle, or what one would be for parts made one: what the measure
+ * of need reads (World::wants). Where the middle of its box is, how it is
+ * turned, how wide, how rounded; how fast its matter goes; how heavy;
+ * whether its box is mostly empty.
+ */
+struct Body {
+    middle: Pos,
+    turn: Mat,
+    half: V3,
+    round: f32,
+    speed: f32,
+    mass: f32,
+    loose: bool,
+}
+
+/**
  * The most that asks lying `ways` move a particle together: the largest
  * eigenvalue of their sum of projections, from above, as the eighth root
  * of the trace of its eighth power. At most 6^(1/8), 1.25, times too much.
@@ -311,78 +327,92 @@ impl World {
         }
     }
 
-    /**
-     * Where particles would meet others within a step of `dt`, of
-     * `pairs`, that are to be finer there first (World::may): each one's
-     * node, where, how near that its parts are asked, and how heavy they
-     * may be. Not those that lie as generated: born so, they rest so.
-     */
-    fn met(&self, pairs: &[(u32, u32)], dt: f32) -> Vec<(u32, Pos, f32, f32)> {
-        let mut met = Vec::new();
-        for &(a, b) in pairs {
-            let (pa, pb) = (self.particle(a), self.particle(b));
-            let heavy = [
-                if pa.awake { self.may(self.loose(a), b) } else { f32::MAX },
-                if pb.awake { self.may(self.loose(b), a) } else { f32::MAX },
-            ];
-            let finer = |p: u32, heavy: f32| self.particle(p).mass > heavy && self.divisible(p);
-            if !(finer(a, heavy[0]) || finer(b, heavy[1])) || self.finest || self.together(a, b) {
-                continue;
-            }
-            let near = (pa.speed() + pb.speed()) * dt * 1.5 + 0.01;
-            let (ta, tb) = (matrix(pa.turn), matrix(pb.turn));
-            let (xa, wide) = (delta(pa.middle(), pb.middle()), pa.half.map(|h| h + near));
-            let mut points = Vec::new();
-            meet(
-                Solid { x: xa, turn: &ta, half: wide, round: pa.round },
-                Solid { x: [0.0; 3], turn: &tb, half: pb.half, round: pb.round },
-                &mut points,
-            );
-            for point in points {
-                for (p, from, turn, at, heavy) in [(a, xa, &ta, point.at[0], heavy[0]), (b, [0.0; 3], &tb, point.at[1], heavy[1])] {
-                    if finer(p, heavy) {
-                        met.push((self.particle(p).node, moved(pb.middle(), add(from, apply(turn, at), 1.0)), 2.0 * near, heavy));
-                    }
-                }
-            }
-        }
-        met
+    /** Particle `p`, as the measure of need reads it (World::wants): none, if it is asleep or split no further. */
+    fn body(&self, p: u32) -> Option<Body> {
+        let particle = self.particle(p);
+        (particle.awake && self.divisible(p)).then(|| Body {
+            middle: particle.middle(),
+            turn: matrix(particle.turn),
+            half: particle.half,
+            round: particle.round,
+            speed: particle.speed(),
+            mass: particle.mass,
+            loose: self.loose(particle.node),
+        })
     }
 
     /**
-     * Whether node `n`'s parts, made one particle, would be asked to be
-     * finer at once, by what it would meet (World::may): splitting and
-     * merging by the one measure, they do not undo each other.
+     * Node `n`'s parts, awake, made one particle, as the measure of need
+     * reads it: lying where its first part's frame has it.
+     */
+    fn made_one(&self, n: u32) -> Option<Body> {
+        let node = &self.nodes[n as usize];
+        let first = node.children.iter().flatten().find_map(|&c| self.nodes[c as usize].particle)?;
+        let (lies, born) = (self.particle(first), self.nodes[self.particle(first).node as usize].matter.centre);
+        Some(Body {
+            middle: crate::placed(lies.pos, lies.turn, [0, 1, 2].map(|k| node.matter.centre[k] + f64::from(node.off[k]) - born[k])),
+            turn: matrix(lies.turn),
+            half: node.half,
+            round: 0.0,
+            speed: lies.speed(),
+            mass: node.matter.mass as f32,
+            loose: self.loose(n),
+        })
+    }
+
+    /**
+     * The measure of need, the one for splitting and for merging, so
+     * neither undoes the other: whether `me`, moving, is to be finer
+     * where it meets `q`. Heavier than it may be there (World::may), and
+     * coming within as near of it as the two may come in a step of `dt`.
+     * Asked of two that meet: not bonded, and not lying as generated
+     * (born so, they rest so); and of the parts of either, as the two did.
+     */
+    fn wants(&self, me: &Body, q: u32, dt: f32) -> bool {
+        let other = self.particle(q);
+        if self.finest || me.mass <= self.may(me.loose, q) {
+            return false;
+        }
+        let near = (me.speed + other.speed()) * dt * 1.5 + 0.01;
+        let mut points = Vec::new();
+        meet(
+            Solid { x: delta(me.middle, other.middle()), turn: &me.turn, half: me.half.map(|h| h + near), round: me.round },
+            Solid { x: [0.0; 3], turn: &matrix(other.turn), half: other.half, round: other.round },
+            &mut points,
+        );
+        !points.is_empty()
+    }
+
+    /**
+     * Of `pairs`, those that meet, not lying as generated, where one is to
+     * be finer (World::wants): it, and what it meets, with that one's
+     * node, to know it by.
+     */
+    fn met(&self, pairs: &[(u32, u32)], dt: f32) -> Vec<(u32, u32, u32)> {
+        let meeting = pairs.iter().filter(|&&(a, b)| !self.together(a, b));
+        let wants = |&(p, q): &(u32, u32)| self.body(p).is_some_and(|me| self.wants(&me, q, dt));
+        meeting.flat_map(|&(a, b)| [(a, b), (b, a)]).filter(wants).map(|(p, q)| (p, q, self.particle(q).node)).collect()
+    }
+
+    /**
+     * Whether node `n`'s parts, awake, made one particle, would be asked
+     * to be finer at once (World::wants), by what it would meet: what is
+     * near, awake and asleep, bonded to none of them, and not lying as
+     * generated with them.
      */
     pub(crate) fn asked_finer(&self, n: u32, dt: f32) -> bool {
-        let node = &self.nodes[n as usize];
-        let parts: Vec<u32> = node.children.iter().flatten().filter_map(|&c| self.nodes[c as usize].particle).collect();
-        let Some(&first) = parts.first() else { return false };
-        // Where it would lie: as its first part's frame has it.
-        let (lies, born) = (self.particle(first), self.nodes[self.particle(first).node as usize].matter.centre);
-        let middle = crate::placed(lies.pos, lies.turn, [0, 1, 2].map(|k| node.matter.centre[k] + f64::from(node.off[k]) - born[k]));
-        let (turn, loose) = (matrix(lies.turn), node.matter.volume < 4.0 * node.half.iter().map(|&h| f64::from(h)).product::<f64>());
-        let reach = length(node.half) + lies.speed() * dt * 1.5 + MARGIN;
+        let Some(me) = self.made_one(n) else { return false };
+        let parts: Vec<u32> = self.nodes[n as usize].children.iter().flatten().filter_map(|&c| self.nodes[c as usize].particle).collect();
+        let reach = length(me.half) + me.speed * dt * 1.5 + MARGIN;
         let mut near = Vec::new();
-        self.near(middle, reach, |q| near.push(q));
-        found(&self.moving(), middle, reach, |q| near.push(q));
-        near.into_iter().filter(|q| !parts.contains(q)).any(|q| {
-            let other = self.particle(q);
-            let bonded = parts
+        self.near(me.middle, reach, |q| near.push(q));
+        found(&self.moving(), me.middle, reach, |q| near.push(q));
+        let bonded = |q: u32| {
+            parts
                 .iter()
-                .any(|&p| self.particle(p).bonds.iter().any(|&b| self.bonds[b as usize].as_ref().is_some_and(|k| k.a == q || k.b == q)));
-            if bonded || node.matter.mass as f32 <= self.may(loose, q) || self.together(first, q) {
-                return false;
-            }
-            let (wide, to) = (node.half.map(|h| h + (lies.speed() + other.speed()) * dt * 1.5 + 0.01), matrix(other.turn));
-            let mut points = Vec::new();
-            meet(
-                Solid { x: delta(middle, other.middle()), turn: &turn, half: wide, round: 0.0 },
-                Solid { x: [0.0; 3], turn: &to, half: other.half, round: other.round },
-                &mut points,
-            );
-            !points.is_empty()
-        })
+                .any(|&p| self.particle(p).bonds.iter().any(|&b| self.bonds[b as usize].as_ref().is_some_and(|k| k.a == q || k.b == q)))
+        };
+        near.into_iter().any(|q| !parts.contains(&q) && !bonded(q) && !self.together(parts[0], q) && self.wants(&me, q, dt))
     }
 
     /**
@@ -413,8 +443,11 @@ impl World {
             if met.is_empty() {
                 break pairs;
             }
-            for (n, at, near, heavy) in met {
-                self.rend(n, at, near, |world, p| if heavy > 0.0 { world.particle(p).mass > heavy } else { world.loose(p) });
+            // Each split as far as it wants to be, where it meets what it met: unless that was split before it.
+            for (p, q, of) in met {
+                let n = self.particle(p).node;
+                let unsplit = |world: &World| world.particles.get(q as usize).is_some_and(|q| q.as_ref().is_some_and(|q| q.node == of));
+                self.rend(n, |world, p| unsplit(world) && world.body(p).is_some_and(|me| world.wants(&me, q, dt)));
             }
         };
         // Local indices: the awake first, then the asleep they meet.
@@ -636,7 +669,7 @@ impl World {
             self.sever(id);
         }
         for (n, at) in parted.into_iter().flatten().flatten() {
-            self.rend(n, at, 0.01, |_, _| true);
+            self.rend(n, around(at, 0.01));
         }
         let broken = broken.into_iter().map(|(_, ends)| ends).collect();
         self.drowse();
@@ -749,7 +782,7 @@ impl World {
         let mut near = self.awake.clone();
         self.near(at, r, |q| near.push(q));
         for n in near.into_iter().filter(|&q| q != self.player).map(|q| self.particle(q).node).collect::<Vec<_>>() {
-            self.rend(n, at, r, |_, _| true);
+            self.rend(n, around(at, r));
         }
         self.ray(eye, dir, REACH).map(|(p, _)| (p, at))
     }
@@ -867,7 +900,7 @@ impl World {
         for (mut n, at) in struck {
             // Of its parts, once split there, the one struck: the nearest, each time.
             let far = |world: &World, n: u32| world.nodes[n as usize].particle.map_or(f32::MAX, |p| world.particle(p).out(at));
-            self.rend(n, at, 0.01, |_, _| true);
+            self.rend(n, around(at, 0.01));
             while let Some(children) = &self.nodes[n as usize].children {
                 n = *children.iter().min_by(|a, b| far(self, **a).total_cmp(&far(self, **b))).expect("parts");
             }
@@ -879,6 +912,11 @@ impl World {
             self.knit(dt);
         }
     }
+}
+
+/** Whether a particle's box is within `r` of `at`: what is to be finer where matter is struck, chopped or broken. */
+fn around(at: Pos, r: f32) -> impl Fn(&World, u32) -> bool {
+    move |world, p| world.particle(p).out(at) <= r
 }
 
 /**

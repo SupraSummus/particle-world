@@ -716,8 +716,8 @@ fn moving_matter_split_and_merged_goes_on_as_it_went() {
     let off = |a: [f32; 3], b: [f32; 3]| crate::turn::length(sub(a, b)) / crate::turn::length(a);
     run(&mut world, 0.2);
     let whole = goes(&world);
-    let (node, at) = (world.particle(moving(&world)[0]).node, world.particle(moving(&world)[0]).pos);
-    world.rend(node, at, f32::MAX, |_, _| true);
+    let node = world.particle(moving(&world)[0]).node;
+    world.rend(node, |_, _| true);
     let split = goes(&world);
     assert!(whole.0 == 1 && split.0 > 100, "split in flight: {} particles of {}", split.0, whole.0);
     let (momentum, turning, energy) = (off(whole.1, split.1), off(whole.2, split.2), (split.3 / whole.3 - 1.0).abs());
@@ -1163,7 +1163,8 @@ const FELLED: [(usize, [f64; 3], [f32; 3]); 12] = [
 /**
  * The tree felled in the window (README.md, what was found), chopped as its log says, each chop in
  * its frame: it falls and lies, nothing of it goes faster than its fall would make it, and it
- * sleeps. Not in the tests run, as it takes minutes.
+ * sleeps. Not in the tests run, as it takes minutes; and chaotic: a margin 0.1% wider
+ * decides whether it sleeps (README.md).
  */
 #[test]
 #[ignore]
